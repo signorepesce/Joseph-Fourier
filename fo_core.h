@@ -1,6 +1,6 @@
 #pragma once
 #include "fo_common.h"
-#include "fo_tokens.h"
+#include "fo_lang.h"
 #include "fo_json.h"
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
@@ -188,7 +188,6 @@ double fo_paragraph(CGContextRef c, int font, const char *s, double x, double y,
 double fo_markdown(CGContextRef c, const char *s, double x, double y, double w, uint32_t col, FoRect clip, char *const *owner);
 void fo_frame_begin(void);
 size_t fo_markdown_plain(const char *s, char *out, size_t cap);
-void fo_highlight_line(const char *tag, const char *s, int n, uint8_t *cls, int *state);
 void fo_edit_set(FoTextEdit *e, size_t a, size_t b, const char *s, size_t n);
 void fo_edit_insert(FoTextEdit *e, const char *s);
 int fo_edit_command(FoTextEdit *e, const char *sel);

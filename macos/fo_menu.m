@@ -37,6 +37,7 @@
     NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
 }
 - (void)mouseUp:(NSEvent *)e { [self flip]; }
+- (void)press:(id)sender { if (NSApp.currentEvent.type == NSEventTypeKeyDown) [self flip]; }
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityCheckBoxRole; }
 - (NSString *)accessibilityLabel { return title; }
@@ -58,7 +59,8 @@ static NSMenuItem *option(NSString *title, int on, int i, NSFont *font, unsigned
     CGFloat h = fmax(22, ceil(font.ascender - font.descender) + 6), w = [title sizeWithAttributes:@{ NSFontAttributeName: font }].width + 44;
     v.frame = NSMakeRect(0, 0, w, h);
     v.autoresizingMask = NSViewWidthSizable;
-    NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+    NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:title action:@selector(press:) keyEquivalent:@""];
+    it.target = v;
     it.view = v;
     return it;
 }

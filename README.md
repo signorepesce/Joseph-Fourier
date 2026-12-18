@@ -1,92 +1,203 @@
 # Joseph Fourier
 
-A custom UI framework in C, in immediate mode. Every frame, the app draws itself with CoreGraphics and CoreText and marks the rectangles you can click. The framework turns presses and releases into clicks.
+Every framework command, one line each.
 
-The core is plain C, in the root folder. Each platform gets a thin shell of its own folder: `macos/` today, with Linux planned.
+## fourier.h — the simple layer
 
-## A first app
+- `fo_on_start()` — yours, optional: runs once before the first frame.
+- `fo_on_draw()` — yours: draws the whole window, every frame.
+- `fo_text(x, y, style, fmt, ...)` — printf-style text with its top at y. Style is `FO_TEXT`, `FO_BOLD`, `FO_SMALL` or `FO_TITLE`.
+- `fo_fill(r, 0xRRGGBB)` — fills a rectangle.
+- `fo_button(r, label)` — a button. Returns 1 on the frame it is clicked.
+- `fo_toggle(r, label, &on)` — a pill that flips `on`. Returns 1 when clicked.
+- `fo_arrow_left(r)`, `fo_arrow_right(r)`, `fo_arrow_up(r)`, `fo_arrow_down(r)` — blue arrows. Each returns 1 when clicked.
+- `fo_width()`, `fo_height()` — the window's size.
+- `fo_canvas()` — this frame's drawing context.
 
-```c
-#include "fourier.h"
+## fo_app.h — the full app (every one has a default)
 
-static int count, is_bold;
+- `fo_app_init()` — once, at start.
+- `fo_app_draw(c, w, h)` — draws a frame.
+- `fo_app_mouse(type, x, y, clicks, mods)` — a press, drag, release or right-click (`FO_MOUSE_*`, `FO_KEY_*`).
+- `fo_app_mouse_moved(x, y)` — the mouse moved with no button down.
+- `fo_app_scroll(x, y, dx, dy)` — the wheel or the trackpad.
+- `fo_app_key_command(sel)` — an AppKit selector: `insertNewline:`, `deleteBackward:`, `moveLeft:`…
+- `fo_app_typed(utf8)` — typed text.
+- `fo_app_composing(utf8)` — the input method's text that is not yet committed.
+- `fo_app_caret(&x, &y, &h)` — where the caret is, for the input method.
+- `fo_app_cursor(x, y)` — which cursor to show (`FO_CURSOR_*`).
+- `fo_app_menu(tag)` — a menu bar item was picked (the items come from `FO_APP_MENUS`).
+- `fo_app_menu_checked(tag)` — 1 if the item shows a tick.
+- `fo_app_can_quit()` — 1 if the app may quit now.
+- `fo_app_wakeup()` — on the main thread, after `fo_wakeup_from_thread()`.
+- `fo_app_file_dropped(path)` — a file was dropped on the window.
+- `fo_app_headless(argc, argv)` — 0 or more runs without a window and exits with that code. -1 opens the window.
+- `fo_wakeup_from_thread()` — from any thread: calls `fo_app_wakeup` on the main thread.
+- `fo_gpu_memory()` — how much memory the GPU may use.
 
-void fo_on_draw(void) {
-    fo_text(24, 48, is_bold ? FO_TITLE : FO_TEXT, "Clicked %d times", count);
-    if (fo_button(fo_rect(24, 84, 60, 24), "+1")) count++;
-    fo_toggle(fo_rect(96, 86, 70, 20), "Bold", &is_bold);
-    if (fo_arrow_right(fo_rect(180, 84, 24, 24))) fo_window_close();
-}
-```
+## Drawing
 
-```bash
-F="../Joseph Fourier"
-clang -O2 -I"$F" counter.c "$F"/*.c "$F"/macos/*.m -fobjc-arc -framework Cocoa -framework CoreText -framework Metal -o counter
-```
+- `fo_rect(x, y, w, h)` — a rectangle, from the top left. `fo_rect_contains(r, x, y)` tests a point.
+- `fo_fonts_init(size)` — loads the fonts. `fo_font(FO_FONT_*)` returns one.
+- `fo_fill_color(c, hex, a)`, `fo_stroke_color(c, hex, a)` — set the fill or stroke colour.
+- `fo_fill_rect(c, r, hex, a)` — a filled rectangle.
+- `fo_horizontal_line(c, x0, x1, y, hex, a)`, `fo_vertical_line(c, x, y0, y1, hex, a)` — 1 px lines.
+- `fo_gradient_rect(c, r, FO_GRADIENT2(top, bottom))`, `fo_gradient_path(c, path, r, …)` — gradients.
+- `fo_rounded_rect(r, radius)` — a rounded rectangle path.
+- `fo_icon(c, FO_ICON_*, cx, cy, size, hex, a)` — play, pause, stop, bug, sidebar, console, step over/into/out, search, map.
+- `fo_marker(c, r, top, bottom, border)` — a flag-shaped marker.
+- `fo_bulb(c, r)` — a light bulb.
+- `fo_severity_icon(c, sev, x, y)` — a red error or yellow warning dot.
+- `fo_disclosure_triangle(c, x, y, open)` — ▸ or ▾.
+- `fo_ease(&off, &t0, ms)` — an offset that eases to 0 over ms.
 
-A widget returns 1 on the frame it is clicked, and there are no callbacks or widget objects. Clicking **+1** twice and then **Bold** gives:
+## Text
 
-`Clicked 2 times` in the title font, with the Bold pill switched on.
+- `fo_text_width(font, s)` — the width of s.
+- `fo_draw_text(c, font, s, x, baseline, hex, a)` — one line of text. Returns its width.
+- `fo_draw_text_cut(c, font, s, x, baseline, maxw, hex, a)` — cut with … past maxw. Hovering shows all of it.
+- `fo_cut_text_mute(on)`, `fo_cut_text_keep(redo)`, `fo_cut_text_full(i)` — the cut texts of this frame.
+- `fo_draw_text_embossed(c, font, s, x, baseline, maxw, hex, shadow, alpha, dy)` — text with a light shadow.
+- `fo_draw_text_wrapped(c, font, s, x, y, w, line_h, hex)` — wrapped text. Returns its height.
+- `fo_draw_mono(c, font, x, baseline, s, n, cls, solid, col0, ncols, cw)` — monospaced text coloured by token class.
+- `fo_draw_mono_gaps(…, gb, gw, ng)` — the same, with gaps (inlay hints).
+- `fo_draw_mono_cut(c, x, baseline, s, hex, maxw)` — monospaced, cut with ….
+- `fo_wrap(font, s, n, w)` — line breaks into `fo_line_starts` and `fo_line_ends`. Returns the line count.
+- `fo_wrap_lines(font, s, n, w, brk, maxb, &nb)` — the same into your own array. Returns the height.
+- `fo_text_line(c, font, s, a, b, x, baseline, hex)` — draws bytes a to b of s.
+- `fo_paragraph(c, font, s, x, y, w, hex, clip)` — a wrapped paragraph. c NULL only measures. Returns the y under it.
+- `fo_markdown(c, s, x, y, w, hex, clip, &owner)` — markdown: headings, lists, quotes, tables, inline **bold** and `code`, code blocks with colours and Copy.
+- `fo_markdown_code(i, &s, &n)` — the text of code block i, for Copy.
+- `fo_markdown_plain(s, out, cap)` — one line with the marks dropped and `$\to$` turned into →.
+- `fo_frame_begin()` — call before each frame: forgets the last frame's code blocks.
 
-## Two levels
+## Code colours
 
-| Header | What it gives |
-|---|---|
-| `fourier.h` | The simple layer. You write `fo_on_start` and `fo_on_draw`, then use `fo_text`, `fo_fill`, `fo_button`, `fo_toggle`, `fo_arrow_left/right/up/down`, `fo_width`, `fo_height` and `fo_canvas`. |
-| `fo_app.h` | The full app contract: `fo_app_init`, `fo_app_draw`, `fo_app_mouse`, `fo_app_scroll`, `fo_app_key_command`, `fo_app_typed`, `fo_app_menu`, `fo_app_headless` and more. Each one has a weak default in `fo_simple.c`, so an app defines only the ones it needs. |
-| `fo_core.h` | Drawing, hot zones, fonts, icons, every widget and the platform calls. |
+- `fo_highlight_line(tag, s, n, cls, &state)` — colours one line of a ``` block by its tag (c, python, js, rust, go, sql, shell…).
+- `fo_lex_line(lang, s, n, cls, state)` — the same by language id. Returns the state for the next line.
+- `fo_lang_count()`, `fo_lang_get(id)`, `fo_lang_label(id)` — the languages.
+- `fo_lang_by_id("python")`, `fo_lang_from_name("a.py")`, `fo_lang_detect(name, head, n)` — find a language.
+- `fo_lang_keyword_class(L, s, n)`, `fo_lang_is_header(L, name)`, `fo_lang_snippet(L, trigger, n)`, `fo_lang_shebang_command(head, n, out, cap)`.
+- New languages: put a `.lang` file in `languages/`, or in the app's support folder under `languages/`.
 
-A larger app puts `FO_STATE_FIELDS` into its own state struct and points `fo_state` at it. Its code can then read and write the framework's state directly.
+## Clicks
 
-## Files
+- `fo_click_zone(r, id, arg, enabled)` — makes r clickable this frame.
+- `fo_click_zone_at(x, y)` — the zone under a point, or -1.
+- `fo_is_pressed(id, arg)` — 1 while that zone is held down.
+- `fo_handle_click(id, arg)` — passes on a click on a framework widget (`FO_ZONE_*`). Returns 1 if it was one.
+- `fo_selection_begin/move/clear/hit/active/contains/find/text/draw` — selecting the text of the page with the mouse.
+- `fo_tooltip(c)` — draws the hover tooltip.
 
-| File | What it holds |
-|---|---|
-| `fo_common.h` | `FO_MIN/MAX/CLAMP/COUNT_OF`, checked allocation, `fo_now_ms`, `fo_app_support_dir` |
-| `fo_json.c/.h` | A small JSON reader, a growing buffer, base64 |
-| `fo_draw.c` | Colours, rounded rects, text, icons, buttons, hot zones, scroll bars |
-| `fo_widgets.c` | List rows, tabs, the ✕ close button (always on the left), drag to reorder, text field, text area, pills, badge, checkbox, stat tile, line chart, side panes, the status bar panel, the reader (tabs in the main window, split by right-click) |
-| `fo_columns.c` | Table columns: drag an edge to resize (double-click fits), drag a title to move, right-click resets |
-| `fo_dock.c` | Docked sections: drag a title onto another to move it, drag the lines between them to resize |
-| `fo_text.c` | CoreText line wrapping, markdown (headings, lists, quotes, tables, code blocks with colours and a Copy button) |
-| `fo_edit.c` | A UTF-8 text being edited: caret, selection, AppKit-style commands |
-| `fo_highlight.c` | Code colours by language tag |
-| `fo_simple.c` | The simple layer and the weak defaults |
-| `fo_platform.c` | Calls through to the platform shell |
-| `macos/fo_mac.m` | `main()`, the window, keys, the input method, the app menu |
-| `macos/fo_menu.m` | Popup menus |
+## Buttons and controls
 
-## Menus
+- `fo_push_button(c, x, y, h, icon, label, FO_BUTTON_*, enabled, id, arg)` — a toolbar button. `fo_push_button_width` gives its width.
+- `fo_small_button(c, r, label, id, arg)` — a small grey button.
+- `fo_close_button(c, r, show, id, arg)` — the round ✕, always on the left of what it closes.
+- `fo_segmented_tabs(c, x, y, h, labels, ids, n, sel, hot, maxw)` — tabs joined in one bar.
+- `fo_segmented_buttons(c, &x, y, labels, args, n, sel, hot)` — a segmented choice.
+- `fo_pill(c, x, y, label, on, id, arg, maxw)` — a rounded toggle.
+- `fo_pills(c, pills, n, x, y, w)`, `fo_pills_rows(pills, n, w)` — pills in rows that wrap.
+- `fo_checkbox(c, x, y, on)` — a 13 px checkbox.
+- `fo_badge(c, s, x, y, maxw, bg, fg, border, bold)` — a coloured label. Returns its width.
+- `fo_counts(c, right, y, errors, warnings, ok, id, arg)` — error and warning counters.
+- `fo_hint(c, r, label)` — an inlay hint box, like the editor's parameter names.
+- `fo_progress_bar(c, r, frac)` — a bar filled to frac.
+- `fo_stat_tile(c, r, label, value, note)` — a stat tile.
+- `fo_line_chart(c, r, title, value, peak, data, cap, n, head, maxv, hex)` — a line chart of a ring of samples.
+- `fo_format_bytes(out, cap, bytes)` — "1.2 GB".
 
-`fo_popup_menu(items, n, x, y)` takes plain strings:
+## Lists and headers
 
-| Item | Meaning |
-|---|---|
-| `-` | a separator |
-| `!label` | greyed out |
-| `>Title` … `<` | a submenu |
-| `~label`, `~✓ label` | an option that ticks and unticks while the menu stays open |
+- `fo_list_row(c, r, sel, FO_ROW_PLAIN/SIDEBAR/RULED)` — a row's background.
+- `fo_list_heading(c, x, y, w, title)` — a grey caps heading.
+- `fo_list_item(c, r, title, sel, id, arg)` — a side panel's row.
+- `fo_section_header(c, r, title)` — a section's header bar.
+- `fo_header_arrow(c, header, at_right, "◀", id, arg)` — the blue fold arrow in a header.
 
-The call returns the index of the action picked, or -1. After it returns, `fo_menu_toggled(i)` tells you which options changed.
+## Scroll bars
 
-## The platform shell
+- `fo_scrollbar(c, view, content_h, &sy)` — a vertical scroll bar for view.
+- `fo_scrollbar_at(c, view, track, frac, &v, vmax, inv, horizontal)` — one at a track you choose.
+- `fo_scrollbar_thumb(c, r, on)` — just the thumb.
+- `fo_scrollbar_hit/press/drag/wheel(x, y, …)` — pass the mouse to the scroll bars.
 
-A shell fills in an `FoPlatform` struct (redraw, title, clipboard, panels, alerts, menus, trash, folder watching) and calls `fo_platform_bind`. To port the framework, you write one shell. The C core stays as it is.
+## Text editing
 
-## Rules the code keeps
+- `FoTextEdit` — UTF-8 text with caret and anchor.
+- `fo_edit_set(e, a, b, s, n)` — replaces bytes a to b.
+- `fo_edit_insert(e, s)` — types over the selection.
+- `fo_edit_command(e, sel)` — moveLeft:, deleteWordBackward:, selectAll:… Returns 1 if it was one.
+- `fo_edit_click(e, at, clicks, shift)` — places the caret, selects a word (2 clicks) or the line (3).
+- `fo_edit_drag(e, at)` — extends the selection.
+- `fo_edit_selected(e, &n)` — the selected text.
+- `fo_text_field(c, r, e, placeholder, focused, id)` — a one-line field. Returns the caret's x.
+- `fo_text_field_index(r, e, x)` — the byte under x.
+- `fo_text_area(c, r, e, marked, placeholder, focused, maxl, id, caret)` — a wrapped text area.
+- `fo_text_area_lines(e, marked, w)`, `fo_text_area_index(r, e, maxl, x, y)` — its line count, and the byte under a point.
 
-- Every function fits in 60 lines (NASA Power of 10, rule 4).
-- The code has no comments. This README is the documentation.
+## Tabs and the reader
 
-## Known limits
+- `fo_tabs(c, r, bg, n, cur, other, keep, name, hot_tab, hot_close)` — a tab strip.
+- `fo_reader_keep(doc)` — one document that stays as the first tab, with no ✕.
+- `fo_reader_show(doc, right)` — opens doc as a tab, or in the right half.
+- `fo_reader_close_tab(i)`, `fo_reader_close_others(keep, right_only)` — close tabs.
+- `fo_reader_split(i)` — tab i in the right half. -1 makes it one half again.
+- `fo_reader_focus_at(x, y)`, `fo_reader_menu(i, x, y)` — focus a half. The right-click menu of a tab.
+- `fo_reader_draw(c, r, doc_text, page_draw)` — draws the tabs and the pages.
 
-- The code colours come from keyword lists, not a real lexer.
-- Markdown draws one font per line, so inline **bold** and `code` show as plain text.
-- Pressing Return on a highlighted menu option does nothing. A click or VoiceOver ticks it.
+## Drag to reorder
 
-## Used by
+- `FoOrder` — your strips: which item a zone is, where it is now, and how to move it.
+- `fo_reorder_press(zone, x, &order)`, `fo_reorder_drag(x, &order)`, `fo_reorder_release()`, `fo_reorder_mark(c, &order)` — press, follow the mouse, drop, shade.
+- `fo_order_reset(o, n)`, `fo_order_position(o, n, id)`, `fo_order_move(o, n, id, to)` — an order array.
 
-- [Rosetta Stoned](https://github.com/signorepesce/Rosetta-Stoned), a C IDE
-- Hofmann Champollion Council, a chat app for local models
+## Table columns
 
-It needs macOS and clang (the Xcode Command Line Tools).
+- `fo_columns_layout(&k, table, x0, x1, widths, n, movable)` — lays out the columns.
+- `fo_columns_header(c, &k, bar, labels, zoom)`, `fo_columns_edges(c, &k, y0, y1, line)` — draw them.
+- `fo_column_width(&k, i)`, `fo_column_fit(&k, i, right)` — a column's width, and its content's edge for a double-click fit.
+- `fo_columns_press/drag/target/order/move(…)` — resize by an edge, move by a title.
+- `fo_columns_reset(table)` — back to the default order and widths. `fo_columns_state` holds them for saving.
+- `fo_split_edge(table, x, y0, y1)` — a two-pane split that drags like a column edge.
+
+## Docked sections
+
+- `fo_dock_define(k, n, &layout, &narrow, narrow_w)` — dock k's sections and default layout.
+- `fo_dock_draw(c, r, k, sections, ctx)` — draws them.
+- `fo_dock_press/drag/release(…)` — move a section by its title, resize by the lines between.
+- `fo_dock_get(k)`, `fo_dock_reset(k)`, `fo_dock_save(&buf)`, `fo_dock_load(json)` — the layout.
+
+## Side panes and the status bar
+
+- `fo_panes_layout(panes, n, area, min_center, out)` — lays out side panes. Returns the center.
+- `fo_panes_draw(c, header)`, `fo_pane_header(c, header, title, i)`, `fo_panes_inset(right)` — draw them.
+- `fo_panes_press/drag/release/cursor(…)` — drag a divider; dragging it far in closes the pane.
+- `fo_status_bar(c, r)` — the status bar.
+- `fo_status_arrow(c, arrow, bar, open, right, id, arg)` — its ▲ that opens a panel.
+- `fo_panel_header(c, header)`, `fo_panel_fold_button(c, r, right, id, arg)` — the panel's header and its ▼.
+
+## The window and the system
+
+- `fo_platform_bind(&platform, w)` — the shell's functions.
+- `fo_redraw()`, `fo_redraw_rect(x, y, w, h)` — draw again soon.
+- `fo_window_title(t)`, `fo_window_new()`, `fo_window_close()`.
+- `fo_popup_menu(items, n, x, y)` — a menu: `-` separator, `!x` greyed out, `>Title` … `<` submenu, `~x` / `~✓ x` an option that stays open. Returns the action picked, or -1.
+- `fo_menu_toggled(i)` — 1 if option i was ticked or unticked.
+- `fo_alert(msg, info, b1, b2, b3)` — an alert. Returns the button pressed.
+- `fo_prompt(msg, default)` — asks for a line of text.
+- `fo_open_panel()`, `fo_save_panel(name)` — choose a file.
+- `fo_clipboard_set(s, n)`, `fo_clipboard_get(&n)`, `fo_clipboard_image(png_out)`, `fo_clipboard_set_image(path)`.
+- `fo_open_file(path)`, `fo_reveal_in_finder(path)`, `fo_move_to_trash(path)`, `fo_watch_folder(root)`.
+- `fo_resource(name, out, cap)` — the path of a file in the app bundle.
+- `fo_set_shortcut(tag, key, mods)` — a menu item's key.
+
+## JSON and helpers
+
+- `fo_json_parse(&arena, s, n)`, `fo_json_free(&arena)` — parse JSON, then free it all.
+- `fo_json_get(o, key)`, `fo_json_at(a, i)`, `fo_json_length(v)` — walk it.
+- `fo_json_string(o, key, def)`, `fo_json_number(o, key, def)`, `fo_json_bool(o, key, def)` — read values.
+- `fo_buffer_add(b, s)`, `fo_buffer_add_n`, `fo_buffer_add_json_string`, `fo_buffer_add_number`, `fo_buffer_add_int`, `fo_buffer_free` — build text.
+- `fo_base64_decode(s, out, cap)`.
+- `fo_malloc`, `fo_calloc`, `fo_realloc`, `fo_strdup` — allocation that stops the app if memory runs out.
+- `fo_now_ms()`, `fo_app_support_dir(out, cap)`, `FO_MIN`, `FO_MAX`, `FO_CLAMP`, `FO_COUNT_OF`, `FO_GROW`.

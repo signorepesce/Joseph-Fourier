@@ -114,23 +114,71 @@ static size_t emph(const char *s, size_t n, size_t i) {
         if (s[j] == s[i] && !isspace((unsigned char)s[j - 1]) && (j + 1 >= n || !isalnum((unsigned char)s[j + 1]))) return j;
     return 0;
 }
-static size_t strip_inline(const char *s, size_t n, char *out, size_t cap, int *bold) {
-    size_t k = 0;
-    int whole = n >= 4 && !strncmp(s, "**", 2) && !strncmp(s + n - 2, "**", 2), code = 0;
-    size_t shut = 0;
+static int closes(const char *s, size_t n, size_t i, char ch) {
+    for (; i + 1 < n; i++) if (s[i] == ch && s[i + 1] == ch) return 1;
+    return 0;
+}
+static size_t strip_inline(const char *s, size_t n, char *out, size_t cap, uint8_t *sty) {
+    size_t k = 0, shut = 0, j;
+    int code = 0, strong = 0;
     for (size_t i = 0; i < n && k + 1 < cap; i++) {
-        if (s[i] == '`') { code = !code; continue; }
-        if (code) { out[k++] = s[i]; continue; }
-        if ((s[i] == '*' && i + 1 < n && s[i + 1] == '*') || (s[i] == '_' && i + 1 < n && s[i + 1] == '_')) { i++; continue; }
-        if ((s[i] == '*' || s[i] == '_') && shut && i == shut) { shut = 0; continue; }
-        if ((s[i] == '*' || s[i] == '_') && !shut && (shut = emph(s, n, i))) continue;
-        size_t j = s[i] == '$' ? tex_span(s, n, i) : 0;
-        if (j) { k = tex(s, i + 1, j, out, k, cap); i = j; continue; }
-        out[k++] = s[i];
+        size_t k0 = k;
+        if (s[i] == '`') code = !code;
+        else if (code) out[k++] = s[i];
+        else if ((s[i] == '*' || s[i] == '_') && i + 1 < n && s[i + 1] == s[i]) { strong = !strong && closes(s, n, i + 2, s[i]); i++; }
+        else if ((s[i] == '*' || s[i] == '_') && shut && i == shut) shut = 0;
+        else if ((s[i] == '*' || s[i] == '_') && !shut && (shut = emph(s, n, i)) != 0) {}
+        else if ((j = s[i] == '$' ? tex_span(s, n, i) : 0) != 0) { k = tex(s, i + 1, j, out, k, cap); i = j; }
+        else out[k++] = s[i];
+        if (sty) memset(sty + k0, code ? 2 : strong, k - k0);
     }
     out[k] = 0;
-    if (bold) *bold = whole;
     return k;
+}
+static double pieces(CGContextRef c, int base, const char *t, const uint8_t *sty, size_t a, size_t b, double x, double y, uint32_t col) {
+    char buf[512];
+    while (a < b) {
+        size_t e = a;
+        while (e < b && sty[e] == sty[a]) e++;
+        size_t n = FO_MIN(e - a, sizeof(buf) - 1);
+        memcpy(buf, t + a, n);
+        buf[n] = 0;
+        int f = sty[a] == 2 ? FO_FONT_MONO : sty[a] == 1 && base == FO_FONT_UI ? FO_FONT_UI_BOLD : base;
+        double pw = fo_text_width(f, buf);
+        if (c && sty[a] == 2) fo_fill_rect(c, fo_rect(x - 1, y + 2, pw + 2, FO_LINE_HEIGHT - 3), 0xeef1f5, 1);
+        if (c) fo_draw_text(c, f, buf, x, y + 13, col, 1);
+        x += pw;
+        a = e;
+    }
+    return x;
+}
+static double md_line(CGContextRef c, const char *t, const uint8_t *sty, size_t n, int base, double x, double y, double w, uint32_t col, FoRect clip) {
+    double cx = 0;
+    for (size_t i = 0; i < n;) {
+        size_t e = i, we;
+        while (e < n && t[e] != ' ') e++;
+        we = e;
+        while (e < n && t[e] == ' ') e++;
+        double ww = pieces(NULL, base, t, sty, i, we, 0, 0, 0);
+        if (cx > 0 && cx + ww > w) { y += FO_LINE_HEIGHT; cx = 0; }
+        CGContextRef v = c && y + FO_LINE_HEIGHT >= clip.y && y <= clip.y + clip.h ? c : NULL;
+        if (cx == 0 && ww > w) {
+            size_t m = i, q;
+            do {
+                q = m + 1;
+                while (q < we && ((unsigned char)t[q] & 0xC0) == 0x80) q++;
+                if (m > i && pieces(NULL, base, t, sty, i, q, 0, 0, 0) > w) break;
+                m = q;
+            } while (m < we);
+            pieces(v, base, t, sty, i, m, x, y, col);
+            y += FO_LINE_HEIGHT;
+            i = m;
+            continue;
+        }
+        cx = pieces(v, base, t, sty, i, e, x + cx, y, col) - x;
+        i = e;
+    }
+    return y + FO_LINE_HEIGHT;
 }
 size_t fo_markdown_plain(const char *s, char *out, size_t cap) { return strip_inline(s, strlen(s), out, cap, NULL); }
 static int is_rule_row(const char *s, size_t n) {
@@ -170,20 +218,21 @@ static const char *md_table(CGContextRef c, const char *t, double x, double *py,
     for (int r = 0; r < nr; r++) ncol = FO_MAX(ncol, cells(rows[r], rn[r], cs, cn, MC));
     double cw = w / ncol, y = *py;
     char buf[4096];
+    uint8_t sty[sizeof(buf)];
     for (int r = 0, shown = 0; r < nr; r++) {
         if (is_rule_row(rows[r], rn[r])) continue;
         int k = cells(rows[r], rn[r], cs, cn, MC);
         double h = 0;
         for (int i = 0; i < k; i++) {
-            strip_inline(cs[i], cn[i], buf, sizeof(buf), NULL);
-            h = FO_MAX(h, fo_paragraph(NULL, shown ? FO_FONT_UI : FO_FONT_UI_BOLD, buf, 0, 0, cw - 12, 0, clip));
+            size_t m = strip_inline(cs[i], cn[i], buf, sizeof(buf), sty);
+            h = FO_MAX(h, md_line(NULL, buf, sty, m, shown ? FO_FONT_UI : FO_FONT_UI_BOLD, 0, 0, cw - 12, 0, clip));
         }
         h += 8;
         if (c && y + h >= clip.y && y <= clip.y + clip.h) {
             if (!shown) fo_fill_rect(c, fo_rect(x, y, w, h), 0xeef1f5, 1);
             for (int i = 0; i < k; i++) {
-                strip_inline(cs[i], cn[i], buf, sizeof(buf), NULL);
-                fo_paragraph(c, shown ? FO_FONT_UI : FO_FONT_UI_BOLD, buf, x + i * cw + 6, y + 4, cw - 12, col, clip);
+                size_t m = strip_inline(cs[i], cn[i], buf, sizeof(buf), sty);
+                md_line(c, buf, sty, m, shown ? FO_FONT_UI : FO_FONT_UI_BOLD, x + i * cw + 6, y + 4, cw - 12, col, clip);
             }
             fo_horizontal_line(c, x, x + w, y + h, 0xd6dbe3, 1);
             for (int i = 1; i < ncol; i++) fo_vertical_line(c, x + i * cw, y, y + h, 0xd6dbe3, 1);
@@ -243,6 +292,7 @@ static const char *md_code(CGContextRef c, const char *s, const char *l, const c
 double fo_markdown(CGContextRef c, const char *s, double x, double y, double w, uint32_t col, FoRect clip, char *const *owner) {
     if (!s) return y;
     char buf[8192];
+    uint8_t sty[sizeof(buf)];
     for (const char *p = s; *p;) {
         const char *e = strchr(p, '\n');
         size_t n = e ? (size_t)(e - p) : strlen(p), ind = 0;
@@ -253,7 +303,7 @@ double fo_markdown(CGContextRef c, const char *s, double x, double y, double w, 
         if (ln >= 3 && !strncmp(l, "```", 3)) { p = md_code(c, s, l, nx, x, &y, w, clip, owner); continue; }
         if (ln && l[0] == '|') { p = md_table(c, p, x, &y, w, col, clip); continue; }
         if (!ln) { y += 8; p = nx; continue; }
-        int bold = 0, font = FO_FONT_UI, quote = 0;
+        int font = FO_FONT_UI, quote = 0;
         const char *bullet = NULL;
         char num[16];
         while (ln && l[0] == '>') { quote++; l++; ln--; if (ln && l[0] == ' ') { l++; ln--; } }
@@ -266,12 +316,11 @@ double fo_markdown(CGContextRef c, const char *s, double x, double y, double w, 
             while (d < ln && d < 3 && l[d] >= '0' && l[d] <= '9') d++;
             if (d && d + 1 < ln && (l[d] == '.' || l[d] == ')') && l[d + 1] == ' ') { snprintf(num, sizeof(num), "%.*s.", (int)d, l); bullet = num; l += d + 2; ln -= d + 2; dx += 22 + ind * 4; }
         }
-        strip_inline(l, ln, buf, sizeof(buf), &bold);
-        if (bold && font == FO_FONT_UI) font = FO_FONT_UI_BOLD;
+        size_t k = strip_inline(l, ln, buf, sizeof(buf), sty);
         if (bullet && c && y + FO_LINE_HEIGHT >= clip.y && y <= clip.y + clip.h) fo_draw_text(c, FO_FONT_UI, bullet, x + dx - 14, y + 13, col, 1);
         double qy = y;
         if (quote && !ln) y += FO_LINE_HEIGHT;
-        else y = fo_paragraph(c, font, buf, x + dx, y, w - dx, quote ? 0x5a6478 : col, clip);
+        else y = md_line(c, buf, sty, k, font, x + dx, y, w - dx, quote ? 0x5a6478 : col, clip);
         if (quote && c) for (int q = 0; q < quote; q++) fo_fill_rect(c, fo_rect(x + q * 14, qy + 1, 3, y - qy - 2), 0xc9ced6, 1);
         if (font == FO_FONT_TITLE) y += 4;
         p = nx;

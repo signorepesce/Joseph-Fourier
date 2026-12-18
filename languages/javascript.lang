@@ -1,0 +1,13 @@
+id=javascript
+name=JavaScript
+extensions=js mjs cjs jsx ts tsx
+comment=//
+block=/* */
+strings=" ' `
+keywords=async await break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return static super switch this throw try typeof var void while with yield interface type enum implements declare readonly as
+constants=true false null undefined NaN Infinity
+types=Array Object String Number Boolean Map Set Promise Date RegExp Error JSON Math console window document number string boolean any unknown never void
+multiline_backtick=yes
+capitalized_types=yes
+indent_after={ ( [
+color=#d4b02c
