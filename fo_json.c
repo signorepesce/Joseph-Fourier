@@ -1,0 +1,289 @@
+#include "fo_json.h"
+#include <math.h>
+typedef struct FoJsonBlock { struct FoJsonBlock *next; size_t used, cap; char data[]; } FoJsonBlock;
+static void *aalloc(FoJsonArena *a, size_t n) {
+    n = (n + 15) & ~(size_t)15;
+    FoJsonBlock *b = a->head;
+    if (!b || b->used + n > b->cap) {
+        size_t cap = n > 65536 ? n : 65536;
+        FoJsonBlock *nb = fo_malloc(sizeof(FoJsonBlock) + cap);
+        nb->next = b;
+        nb->used = 0;
+        nb->cap = cap;
+        a->head = b = nb;
+    }
+    void *p = b->data + b->used;
+    b->used += n;
+    return p;
+}
+void fo_json_free(FoJsonArena *a) {
+    FoJsonBlock *b = a->head;
+    while (b) { FoJsonBlock *n = b->next; free(b); b = n; }
+    a->head = NULL;
+}
+typedef struct { const char *s, *e; FoJsonArena *a; } P;
+static void ws(P *p) { while (p->s < p->e && (*p->s == ' ' || *p->s == '\t' || *p->s == '\n' || *p->s == '\r')) p->s++; }
+static FoJson *mk(P *p, FoJsonType t) {
+    FoJson *v = aalloc(p->a, sizeof(FoJson));
+    memset(v, 0, sizeof(*v));
+    v->t = t;
+    return v;
+}
+static int hex4(const char *s, unsigned *out) {
+    unsigned v = 0;
+    for (int i = 0; i < 4; i++) {
+        char c = s[i];
+        v <<= 4;
+        if (c >= '0' && c <= '9') v |= (unsigned)(c - '0');
+        else if (c >= 'a' && c <= 'f') v |= (unsigned)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') v |= (unsigned)(c - 'A' + 10);
+        else return 0;
+    }
+    *out = v;
+    return 1;
+}
+static char *str_raw(P *p, size_t *outlen) {
+    if (p->s >= p->e || *p->s != '"') return NULL;
+    p->s++;
+    {
+        const char *dq = memchr(p->s, '"', (size_t)(p->e - p->s));
+        if (dq && !memchr(p->s, '\\', (size_t)(dq - p->s))) {
+            size_t n = (size_t)(dq - p->s);
+            char *o = aalloc(p->a, n + 1);
+            memcpy(o, p->s, n);
+            o[n] = 0;
+            p->s = dq + 1;
+            *outlen = n;
+            return o;
+        }
+    }
+    const char *q = p->s;
+    size_t cap = 0;
+    while (q < p->e && *q != '"') { if (*q == '\\') q++; q++; cap++; }
+    char *o = aalloc(p->a, cap * 3 + 1);
+    size_t k = 0;
+    while (p->s < p->e && *p->s != '"') {
+        char c = *p->s++;
+        if (c != '\\') { o[k++] = c; continue; }
+        if (p->s >= p->e) return NULL;
+        c = *p->s++;
+        switch (c) {
+        case 'n': o[k++] = '\n'; break;
+        case 't': o[k++] = '\t'; break;
+        case 'r': o[k++] = '\r'; break;
+        case 'b': o[k++] = '\b'; break;
+        case 'f': o[k++] = '\f'; break;
+        case 'u': {
+            unsigned cp;
+            if (p->e - p->s < 4 || !hex4(p->s, &cp)) return NULL;
+            p->s += 4;
+            if (cp >= 0xD800 && cp <= 0xDBFF && p->e - p->s >= 6 && p->s[0] == '\\' && p->s[1] == 'u') {
+                unsigned lo;
+                if (hex4(p->s + 2, &lo) && lo >= 0xDC00 && lo <= 0xDFFF) {
+                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                    p->s += 6;
+                }
+            }
+            if (cp < 0x80) o[k++] = (char)cp;
+            else if (cp < 0x800) { o[k++] = (char)(0xC0 | (cp >> 6)); o[k++] = (char)(0x80 | (cp & 63)); }
+            else if (cp < 0x10000) { o[k++] = (char)(0xE0 | (cp >> 12)); o[k++] = (char)(0x80 | ((cp >> 6) & 63)); o[k++] = (char)(0x80 | (cp & 63)); }
+            else { o[k++] = (char)(0xF0 | (cp >> 18)); o[k++] = (char)(0x80 | ((cp >> 12) & 63)); o[k++] = (char)(0x80 | ((cp >> 6) & 63)); o[k++] = (char)(0x80 | (cp & 63)); }
+            break;
+        }
+        default: o[k++] = c; break;
+        }
+    }
+    if (p->s >= p->e) return NULL;
+    p->s++;
+    o[k] = 0;
+    *outlen = k;
+    return o;
+}
+static FoJson *scalar(P *p) {
+    FoJson *v = NULL;
+    char c = *p->s;
+    if (c == '"') {
+        v = mk(p, FO_JSON_STRING);
+        v->str = str_raw(p, &v->len);
+        if (!v->str) return NULL;
+    } else if (c == 't' && p->e - p->s >= 4 && !memcmp(p->s, "true", 4)) { p->s += 4; v = mk(p, FO_JSON_BOOL); v->b = 1; }
+    else if (c == 'f' && p->e - p->s >= 5 && !memcmp(p->s, "false", 5)) { p->s += 5; v = mk(p, FO_JSON_BOOL); }
+    else if (c == 'n' && p->e - p->s >= 4 && !memcmp(p->s, "null", 4)) { p->s += 4; v = mk(p, FO_JSON_NULL); }
+    else if (c == '-' || (c >= '0' && c <= '9')) {
+        char tmp[64];
+        size_t k = 0;
+        while (p->s < p->e && k < 63 && (strchr("+-.eE", *p->s) || (*p->s >= '0' && *p->s <= '9'))) tmp[k++] = *p->s++;
+        tmp[k] = 0;
+        v = mk(p, FO_JSON_NUMBER);
+        v->num = strtod(tmp, NULL);
+    }
+    return v;
+}
+typedef struct { FoJson *v; size_t cap; char *key; } Frame;
+static void add_item(P *p, Frame *f, FoJson *x) {
+    if (f->v->len == f->cap) {
+        FoJson **ni = aalloc(p->a, f->cap * 2 * sizeof(FoJson *));
+        memcpy(ni, f->v->items, f->cap * sizeof(FoJson *));
+        f->v->items = ni;
+        if (f->v->t == FO_JSON_OBJECT) {
+            char **nk = aalloc(p->a, f->cap * 2 * sizeof(char *));
+            memcpy(nk, f->v->keys, f->cap * sizeof(char *));
+            f->v->keys = nk;
+        }
+        f->cap *= 2;
+    }
+    if (f->v->t == FO_JSON_OBJECT) f->v->keys[f->v->len] = f->key;
+    f->v->items[f->v->len++] = x;
+}
+static FoJson *val(P *p) {
+    Frame st[512];
+    int sp = 0;
+    for (;;) {
+        ws(p);
+        if (p->s >= p->e) return NULL;
+        if (sp && st[sp - 1].v->t == FO_JSON_OBJECT) {
+            size_t kl;
+            st[sp - 1].key = str_raw(p, &kl);
+            ws(p);
+            if (!st[sp - 1].key || p->s >= p->e || *p->s != ':') return NULL;
+            p->s++;
+            ws(p);
+            if (p->s >= p->e) return NULL;
+        }
+        FoJson *x;
+        char c = *p->s;
+        if (c == '{' || c == '[') {
+            p->s++;
+            x = mk(p, c == '{' ? FO_JSON_OBJECT : FO_JSON_ARRAY);
+            x->items = aalloc(p->a, 8 * sizeof(FoJson *));
+            if (c == '{') x->keys = aalloc(p->a, 8 * sizeof(char *));
+            ws(p);
+            if (p->s < p->e && *p->s == (c == '{' ? '}' : ']')) p->s++;
+            else {
+                if (sp == (int)(sizeof(st) / sizeof(st[0]))) return NULL;
+                st[sp++] = (Frame){ x, 8, NULL };
+                continue;
+            }
+        } else if (!(x = scalar(p))) return NULL;
+        for (;;) {
+            if (!sp) return x;
+            Frame *f = &st[sp - 1];
+            add_item(p, f, x);
+            ws(p);
+            if (p->s >= p->e) return NULL;
+            if (*p->s == ',') { p->s++; break; }
+            if (*p->s != (f->v->t == FO_JSON_OBJECT ? '}' : ']')) return NULL;
+            p->s++;
+            x = f->v;
+            sp--;
+        }
+    }
+}
+FoJson *fo_json_parse(FoJsonArena *a, const char *s, size_t n) {
+    P p = { s, s + n, a };
+    return val(&p);
+}
+FoJson *fo_json_get(const FoJson *o, const char *key) {
+    if (!o || o->t != FO_JSON_OBJECT) return NULL;
+    for (size_t i = 0; i < o->len; i++) if (!strcmp(o->keys[i], key)) return o->items[i];
+    return NULL;
+}
+FoJson *fo_json_at(const FoJson *a, size_t i) {
+    if (!a || a->t != FO_JSON_ARRAY || i >= a->len) return NULL;
+    return a->items[i];
+}
+const char *fo_json_string(const FoJson *o, const char *key, const char *def) {
+    FoJson *v = fo_json_get(o, key);
+    return v && v->t == FO_JSON_STRING ? v->str : def;
+}
+double fo_json_number(const FoJson *o, const char *key, double def) {
+    FoJson *v = fo_json_get(o, key);
+    return v && v->t == FO_JSON_NUMBER ? v->num : def;
+}
+int fo_json_bool(const FoJson *o, const char *key, int def) {
+    FoJson *v = fo_json_get(o, key);
+    return v && v->t == FO_JSON_BOOL ? v->b : def;
+}
+void fo_buffer_add_n(FoBuffer *b, const char *s, size_t n) {
+    if (b->n + n + 1 > b->cap) {
+        size_t nc = b->cap ? b->cap * 2 : 512;
+        while (nc < b->n + n + 1) nc *= 2;
+        b->s = fo_realloc(b->s, nc);
+        b->cap = nc;
+    }
+    memcpy(b->s + b->n, s, n);
+    b->n += n;
+    b->s[b->n] = 0;
+}
+void fo_buffer_add(FoBuffer *b, const char *s) { fo_buffer_add_n(b, s, strlen(s)); }
+void fo_buffer_add_json_string_n(FoBuffer *b, const char *s, size_t n) {
+    fo_buffer_add(b, "\"");
+    size_t st = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        const char *esc = NULL;
+        char u[8];
+        if (c == '"') esc = "\\\"";
+        else if (c == '\\') esc = "\\\\";
+        else if (c == '\n') esc = "\\n";
+        else if (c == '\r') esc = "\\r";
+        else if (c == '\t') esc = "\\t";
+        else if (c < 0x20) { snprintf(u, sizeof(u), "\\u%04x", c); esc = u; }
+        if (esc) {
+            fo_buffer_add_n(b, s + st, i - st);
+            fo_buffer_add(b, esc);
+            st = i + 1;
+        }
+    }
+    fo_buffer_add_n(b, s + st, n - st);
+    fo_buffer_add(b, "\"");
+}
+void fo_buffer_add_json_string(FoBuffer *b, const char *s) { fo_buffer_add_json_string_n(b, s ? s : "", s ? strlen(s) : 0); }
+void fo_buffer_add_number(FoBuffer *b, double v) {
+    char t[64];
+    if (isfinite(v) && v == floor(v) && fabs(v) < 1e15) snprintf(t, sizeof(t), "%.0f", v);
+    else snprintf(t, sizeof(t), "%.17g", v);
+    fo_buffer_add(b, t);
+}
+void fo_buffer_add_int(FoBuffer *b, long long v) {
+    char t[32];
+    snprintf(t, sizeof(t), "%lld", v);
+    fo_buffer_add(b, t);
+}
+void fo_buffer_free(FoBuffer *b) { free(b->s); memset(b, 0, sizeof(*b)); }
+static int8_t B64[256];
+static void b64_init(void) {
+    memset(B64, -1, sizeof(B64));
+    const char *al = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (int i = 0; i < 64; i++) B64[(unsigned char)al[i]] = (int8_t)i;
+}
+int64_t fo_base64_decode(const char *s, uint8_t *out, int64_t cap) {
+    static int ready;
+    if (!ready) { b64_init(); ready = 1; }
+    const unsigned char *u = (const unsigned char *)s;
+    int64_t k = 0;
+    for (;;) {
+        int a = B64[u[0]], b = B64[u[1]], c = B64[u[2]], d = B64[u[3]];
+        if ((a | b | c | d) < 0 || k + 3 > cap) break;
+        uint32_t v = ((uint32_t)a << 18) | ((uint32_t)b << 12) | ((uint32_t)c << 6) | (uint32_t)d;
+        out[k] = (uint8_t)(v >> 16);
+        out[k + 1] = (uint8_t)(v >> 8);
+        out[k + 2] = (uint8_t)v;
+        k += 3;
+        u += 4;
+    }
+    uint32_t acc = 0;
+    int bits = 0;
+    for (; *u; u++) {
+        int v = B64[*u];
+        if (v < 0) continue;
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (k < cap) out[k] = (uint8_t)(acc >> bits);
+            k++;
+        }
+    }
+    return k < cap ? k : cap;
+}
