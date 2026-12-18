@@ -52,8 +52,9 @@ Every framework command, one line each.
 - `fo_fill_path(c)`, `fo_stroke_path(c)`, `fo_fill_stroke_path(c)` — paint the path.
 - `fo_fill_ellipse(c, r)`, `fo_stroke_ellipse(c, r)`, `fo_stroke_rect(c, r)` — one shape at once.
 - `fo_gradient_rect(c, r, FO_GRADIENT2(top, bottom))`, `fo_gradient_fill(c, r, …)` — a top-to-bottom gradient in r, or in the path.
-- `fo_image_load(path, max_px)` — a picture from a file. max_px 0 keeps its full size.
-- `fo_image_width`, `fo_image_height`, `fo_image_crop(im, r)`, `fo_image_save_png(im, path)`, `fo_image_free(im)`.
+- `fo_image_load(path, max_px)` — a picture from a file (PNG and icns read in C, other formats by the system). max_px 0 keeps its full size.
+- `fo_image_width`, `fo_image_height`, `fo_image_crop(im, r)`, `fo_image_free(im)`.
+- `fo_image_save_png(im, path)` — writes a PNG, in C.
 - `fo_draw_image(c, im, r)` — draws a picture into r.
 
 ## Drawing

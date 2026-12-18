@@ -36,7 +36,7 @@ static CGImageRef decode(const char *path, int max_px) {
     CFRelease(src);
     return im;
 }
-FoImage fo_image_load(const char *path, int max_px) {
+FoImage fo_image_decode_platform(const char *path, int max_px) {
     CGImageRef cg = decode(path, max_px);
     FoImage im = cg ? fo_image_new((int)CGImageGetWidth(cg), (int)CGImageGetHeight(cg)) : NULL;
     CGContextRef bc = im ? CGBitmapContextCreate(im->px, (size_t)im->w, (size_t)im->h, 8, (size_t)im->w * 4, space(), kCGImageAlphaPremultipliedLast) : NULL;
@@ -52,17 +52,6 @@ static CGImageRef wrap(const uint8_t *px, int w, int h, size_t stride) {
     CGImageRef im = CGImageCreate((size_t)w, (size_t)h, 8, 32, stride, space(), kCGImageAlphaPremultipliedLast, dp, NULL, false, kCGRenderingIntentDefault);
     CGDataProviderRelease(dp);
     return im;
-}
-int fo_image_save_png(FoImage im, const char *path) {
-    if (!im) return 0;
-    CGImageRef cg = wrap(im->px, im->w, im->h, (size_t)im->w * 4);
-    CFURLRef u = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
-    CGImageDestinationRef d = u && cg ? CGImageDestinationCreateWithURL(u, CFSTR("public.png"), 1, NULL) : NULL;
-    int ok = 0;
-    if (d) { CGImageDestinationAddImage(d, cg, NULL); ok = CGImageDestinationFinalize(d); CFRelease(d); }
-    if (u) CFRelease(u);
-    if (cg) CGImageRelease(cg);
-    return ok;
 }
 void fo_canvas_blit(FoCanvas c, CGContextRef dst, double w, double h) {
     if (!c || !dst) return;

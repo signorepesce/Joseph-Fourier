@@ -695,6 +695,16 @@ static void sample(FoImage im, double u0, double v0, double u1, double v1, float
     for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) for (int k = 0; k < 4; k++) s[k] += im->px[((size_t)y * (size_t)im->w + (size_t)x) * 4 + (size_t)k];
     for (int k = 0; k < 4; k++) o[k] = (float)(s[k] / ((double)(x1 - x0) * (y1 - y0) * 255));
 }
+FoImage fo_image_scaled(FoImage im, int tw, int th) {
+    FoImage o = fo_image_new(tw, th);
+    float q[4];
+    for (int y = 0; o && y < th; y++)
+        for (int x = 0; x < tw; x++) {
+            sample(im, (double)x * im->w / tw, (double)y * im->h / th, (double)(x + 1) * im->w / tw, (double)(y + 1) * im->h / th, q);
+            for (int k = 0; k < 4; k++) o->px[((size_t)y * (size_t)tw + (size_t)x) * 4 + (size_t)k] = (uint8_t)(q[k] * 255 + 0.5f);
+        }
+    return o;
+}
 void fo_draw_image(FoCanvas c, FoImage im, FoRect r) {
     const FoGState *s = ST(c);
     if (!im || r.w <= 0 || r.h <= 0) return;
@@ -704,13 +714,7 @@ void fo_draw_image(FoCanvas c, FoImage im, FoRect r) {
     if ((im->w > tw * 3 / 2 || im->h > th * 3 / 2) && tw > 0 && th > 0) {
         if (!im->scaled || im->scaled->w != tw || im->scaled->h != th) {
             fo_image_free(im->scaled);
-            im->scaled = fo_image_new(tw, th);
-            float q[4];
-            for (int y = 0; y < th; y++)
-                for (int x = 0; x < tw; x++) {
-                    sample(im, (double)x * im->w / tw, (double)y * im->h / th, (double)(x + 1) * im->w / tw, (double)(y + 1) * im->h / th, q);
-                    for (int k = 0; k < 4; k++) im->scaled->px[((size_t)y * (size_t)tw + (size_t)x) * 4 + (size_t)k] = (uint8_t)(q[k] * 255 + 0.5f);
-                }
+            im->scaled = fo_image_scaled(im, tw, th);
         }
         im = im->scaled;
     }
