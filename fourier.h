@@ -17,4 +17,4 @@ int fo_arrow_down(FoRect r);
 
 double fo_width(void);
 double fo_height(void);
-CGContextRef fo_canvas(void);
+FoCanvas fo_canvas(void);

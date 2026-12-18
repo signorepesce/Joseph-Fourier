@@ -1,6 +1,7 @@
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
 #include "fo_app.h"
+#include "fo_cg.h"
 #import "fo_menu.h"
 #include <stdatomic.h>
 static int mods_of(NSEventModifierFlags f) {
@@ -33,7 +34,7 @@ static int g_std[4];
 - (void)mouseMoved:(NSEvent *)e { NSPoint p = [self at:e]; [self cursorAt:p]; fo_app_mouse_moved(p.x, p.y); }
 - (void)cursorUpdate:(NSEvent *)e { [self cursorAt:[self at:e]]; }
 - (void)drawRect:(NSRect)dirty {
-    fo_app_draw(NSGraphicsContext.currentContext.CGContext, self.bounds.size.width, self.bounds.size.height);
+    fo_app_draw(fo_canvas_wrap(NSGraphicsContext.currentContext.CGContext), self.bounds.size.width, self.bounds.size.height);
 }
 - (void)keyDown:(NSEvent *)e {
     if ((e.modifierFlags & NSEventModifierFlagShift) && (e.keyCode == 36 || e.keyCode == 76) && !_marked.length) { fo_app_key_command("insertNewlineShift:"); return; }

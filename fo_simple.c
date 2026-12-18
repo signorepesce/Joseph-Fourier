@@ -7,7 +7,7 @@ static FoState STATE;
 FO_WEAK FoState *const fo_state = &STATE;
 FO_WEAK const FoMenuItem FO_APP_MENUS[1] = { { 0 } };
 FO_WEAK const int FO_APP_MENU_COUNT = 0;
-static CGContextRef CTX;
+static FoCanvas CTX;
 static struct { double x, y, px, py, rx, ry; int down, released, clicked, n; } IN;
 FO_WEAK void fo_on_start(void) {}
 FO_WEAK void fo_on_draw(void) {}
@@ -18,14 +18,13 @@ FO_WEAK void fo_app_init(void) {
     fo_fonts_init(13);
     fo_on_start();
 }
-FO_WEAK void fo_app_draw(CGContextRef c, double w, double h) {
+FO_WEAK void fo_app_draw(FoCanvas c, double w, double h) {
     CTX = c;
     FO_STATE.w = w;
     FO_STATE.h = h;
     FO_STATE.nhot = 0;
     FO_STATE.pressed = 0;
     IN.n = IN.clicked = 0;
-    CGContextSetTextMatrix(c, CGAffineTransformMakeScale(1, -1));
     fo_fill_rect(c, fo_rect(0, 0, w, h), 0xf2f4f7, 1);
     fo_on_draw();
     IN.released = 0;
@@ -90,9 +89,9 @@ void fo_text(double x, double y, int style, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(s, sizeof(s), fmt, ap);
     va_end(ap);
-    fo_draw_text(CTX, font, s, x, y + CTFontGetAscent(fo_font(font)), 0x1d2330, 1);
+    fo_draw_text(CTX, font, s, x, y + fo_font_ascent(font), 0x1d2330, 1);
 }
 void fo_fill(FoRect r, unsigned color) { fo_fill_rect(CTX, r, color, 1); }
 double fo_width(void) { return FO_STATE.w; }
 double fo_height(void) { return FO_STATE.h; }
-CGContextRef fo_canvas(void) { return CTX; }
+FoCanvas fo_canvas(void) { return CTX; }

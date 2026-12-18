@@ -9,7 +9,7 @@ extern const FoMenuItem FO_APP_MENUS[];
 extern const int FO_APP_MENU_COUNT;
 int fo_app_headless(int argc, char **argv);
 void fo_app_init(void);
-void fo_app_draw(CGContextRef c, double w, double h);
+void fo_app_draw(FoCanvas c, double w, double h);
 void fo_app_mouse(int type, double x, double y, int clicks, int mods);
 void fo_app_mouse_moved(double x, double y);
 void fo_app_scroll(double x, double y, double dx, double dy);

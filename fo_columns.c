@@ -38,7 +38,7 @@ static double cols_mark(const FoColumns *k) {
     for (int s = 0; s < k->n; s++) if (k->ord[s] == fo_columns_state.m_i) cs = s;
     return t <= cs ? k->b[t] : k->b[FO_MIN(t + 1, k->n)];
 }
-void fo_columns_edges(CGContextRef c, const FoColumns *k, double y0, double y1, int line) {
+void fo_columns_edges(FoCanvas c, const FoColumns *k, double y0, double y1, int line) {
     for (int s = 1; s < k->n; s++) {
         int i = k->ord[s - 1];
         double x = k->b[s] - 5;
@@ -47,7 +47,7 @@ void fo_columns_edges(CGContextRef c, const FoColumns *k, double y0, double y1, 
     }
     if (FO_STATE.drag == FO_DRAG_COLUMN_MOVE && fo_columns_state.m_tb == k->tb && fo_columns_state.m_to >= 0) fo_fill_rect(c, fo_rect(cols_mark(k) - 6, y0, 2, y1 - y0), 0x3a73e6, 1);
 }
-void fo_columns_header(CGContextRef c, const FoColumns *k, FoRect bar, const char *const *lab, double PK) {
+void fo_columns_header(FoCanvas c, const FoColumns *k, FoRect bar, const char *const *lab, double PK) {
     double bh = 20 * PK;
     fo_gradient_rect(c, fo_rect(bar.x, bar.y, bar.w, bh), FO_GRADIENT2(0xf2f4f7, 0xe3e7ec));
     fo_horizontal_line(c, bar.x, bar.x + bar.w, bar.y + bh - 1, 0xc9ced6, 1);

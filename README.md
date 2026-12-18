@@ -35,15 +35,32 @@ Every framework command, one line each.
 - `fo_wakeup_from_thread()` — from any thread: calls `fo_app_wakeup` on the main thread.
 - `fo_gpu_memory()` — how much memory the GPU may use.
 
+## Canvas
+
+- `FoCanvas c` — where everything is drawn. The window hands one to `fo_app_draw` every frame.
+- `fo_canvas_new(w, h, scale)`, `fo_canvas_free(c)` — an off-screen canvas, w × h points at scale pixels per point.
+- `fo_canvas_pixels(c, &stride, &pw, &ph)` — its RGBA pixels. `fo_canvas_image(c)` — a copy as an image.
+- `fo_save(c)`, `fo_restore(c)` — keep and bring back colours, clip, shadow and moves.
+- `fo_clip(c, r)`, `fo_clip_path(c)`, `fo_clip_bounds(c)` — draw only inside r or the path. The area left.
+- `fo_translate(c, dx, dy)`, `fo_scale(c, sx, sy)`, `fo_alpha(c, a)` — move, scale, fade what follows.
+- `fo_fill_color(c, hex, a)`, `fo_stroke_color(c, hex, a)`, `fo_line_width(c, w)` — colours and line width.
+- `fo_round_caps(c)`, `fo_round_joins(c)`, `fo_line_dash(c, phase, lengths, n)` — line ends, corners, dashes.
+- `fo_shadow(c, dx, dy, blur, hex, a)` — a shadow under what follows. a 0 turns it off.
+- `fo_move_to`, `fo_line_to`, `fo_curve_to`, `fo_arc`, `fo_arc_to`, `fo_close_path` — build a path.
+- `fo_add_rect(c, r)`, `fo_add_ellipse(c, r)`, `fo_add_rounded_rect(c, r, radius)` — add a shape to the path.
+- `fo_fill_path(c)`, `fo_stroke_path(c)`, `fo_fill_stroke_path(c)` — paint the path.
+- `fo_fill_ellipse(c, r)`, `fo_stroke_ellipse(c, r)`, `fo_stroke_rect(c, r)` — one shape at once.
+- `fo_gradient_rect(c, r, FO_GRADIENT2(top, bottom))`, `fo_gradient_fill(c, r, …)` — a top-to-bottom gradient in r, or in the path.
+- `fo_image_load(path, max_px)` — a picture from a file. max_px 0 keeps its full size.
+- `fo_image_width`, `fo_image_height`, `fo_image_crop(im, r)`, `fo_image_save_png(im, path)`, `fo_image_free(im)`.
+- `fo_draw_image(c, im, r)` — draws a picture into r.
+
 ## Drawing
 
-- `fo_rect(x, y, w, h)` — a rectangle, from the top left. `fo_rect_contains(r, x, y)` tests a point.
-- `fo_fonts_init(size)` — loads the fonts. `fo_font(FO_FONT_*)` returns one.
-- `fo_fill_color(c, hex, a)`, `fo_stroke_color(c, hex, a)` — set the fill or stroke colour.
+- `fo_rect(x, y, w, h)` — a rectangle, from the top left. `fo_rect_contains(r, x, y)` tests a point. `fo_rect_inset(r, dx, dy)` shrinks it.
+- `fo_fonts_init(size)` — loads the fonts. `fo_font_ascent(FO_FONT_*)` — how far a font reaches above the baseline.
 - `fo_fill_rect(c, r, hex, a)` — a filled rectangle.
 - `fo_horizontal_line(c, x0, x1, y, hex, a)`, `fo_vertical_line(c, x, y0, y1, hex, a)` — 1 px lines.
-- `fo_gradient_rect(c, r, FO_GRADIENT2(top, bottom))`, `fo_gradient_path(c, path, r, …)` — gradients.
-- `fo_rounded_rect(r, radius)` — a rounded rectangle path.
 - `fo_icon(c, FO_ICON_*, cx, cy, size, hex, a)` — play, pause, stop, bug, sidebar, console, step over/into/out, search, map.
 - `fo_marker(c, r, top, bottom, border)` — a flag-shaped marker.
 - `fo_bulb(c, r)` — a light bulb.
@@ -73,10 +90,10 @@ Every framework command, one line each.
 
 ## Code colours
 
-- `fo_highlight_line(tag, s, n, cls, &state)` — colours one line of a ``` block by its tag (c, python, js, rust, go, sql, shell…).
+- `fo_highlight_line(tag, s, n, cls, &state)` — colours one line of a ``` block by its tag (c, cpp, go, sql, shell, markdown…).
 - `fo_lex_line(lang, s, n, cls, state)` — the same by language id. Returns the state for the next line.
 - `fo_lang_count()`, `fo_lang_get(id)`, `fo_lang_label(id)` — the languages.
-- `fo_lang_by_id("python")`, `fo_lang_from_name("a.py")`, `fo_lang_detect(name, head, n)` — find a language.
+- `fo_lang_by_id("c")`, `fo_lang_from_name("a.c")`, `fo_lang_detect(name, head, n)` — find a language.
 - `fo_lang_keyword_class(L, s, n)`, `fo_lang_is_header(L, name)`, `fo_lang_snippet(L, trigger, n)`, `fo_lang_shebang_command(head, n, out, cap)`.
 - New languages: put a `.lang` file in `languages/`, or in the app's support folder under `languages/`.
 

@@ -27,9 +27,6 @@ static const char L_fortran[] = {
 static const char L_go[] = {
 #embed "languages/go.lang"
 };
-static const char L_javascript[] = {
-#embed "languages/javascript.lang"
-};
 static const char L_latex[] = {
 #embed "languages/latex.lang"
 };
@@ -42,12 +39,6 @@ static const char L_man[] = {
 static const char L_markdown[] = {
 #embed "languages/markdown.lang"
 };
-static const char L_python[] = {
-#embed "languages/python.lang"
-};
-static const char L_rust[] = {
-#embed "languages/rust.lang"
-};
 static const char L_shell[] = {
 #embed "languages/shell.lang"
 };
@@ -57,7 +48,7 @@ static const char L_sql[] = {
 static const char L_text[] = {
 #embed "languages/text.lang"
 };
-static const struct { const char *s; size_t n; } BUILTIN[] = { { L_ada, sizeof(L_ada) }, { L_asm, sizeof(L_asm) }, { L_c, sizeof(L_c) }, { L_cmake, sizeof(L_cmake) }, { L_cpp, sizeof(L_cpp) }, { L_fortran, sizeof(L_fortran) }, { L_go, sizeof(L_go) }, { L_javascript, sizeof(L_javascript) }, { L_latex, sizeof(L_latex) }, { L_make, sizeof(L_make) }, { L_man, sizeof(L_man) }, { L_markdown, sizeof(L_markdown) }, { L_python, sizeof(L_python) }, { L_rust, sizeof(L_rust) }, { L_shell, sizeof(L_shell) }, { L_sql, sizeof(L_sql) }, { L_text, sizeof(L_text) } };
+static const struct { const char *s; size_t n; } BUILTIN[] = { { L_ada, sizeof(L_ada) }, { L_asm, sizeof(L_asm) }, { L_c, sizeof(L_c) }, { L_cmake, sizeof(L_cmake) }, { L_cpp, sizeof(L_cpp) }, { L_fortran, sizeof(L_fortran) }, { L_go, sizeof(L_go) }, { L_latex, sizeof(L_latex) }, { L_make, sizeof(L_make) }, { L_man, sizeof(L_man) }, { L_markdown, sizeof(L_markdown) }, { L_shell, sizeof(L_shell) }, { L_sql, sizeof(L_sql) }, { L_text, sizeof(L_text) } };
 static FoLang *LANGS;
 static int NLANGS, CAPLANGS;
 static pthread_once_t ONCE = PTHREAD_ONCE_INIT;

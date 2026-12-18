@@ -239,8 +239,7 @@ int fo_lex_line(int lang, const char *s, int n, uint8_t *cls, int state) {
 }
 void fo_highlight_line(const char *tag, const char *s, int n, uint8_t *cls, int *state) {
     static const char *const ALIAS[][2] = { { "c++", "cpp" }, { "cc", "cpp" }, { "objc", "c" }, { "h", "c" }, { "java", "c" }, { "cs", "c" }, { "swift", "c" },
-                                            { "py", "python" }, { "js", "javascript" }, { "ts", "javascript" }, { "typescript", "javascript" }, { "json", "javascript" },
-                                            { "rs", "rust" }, { "sh", "shell" }, { "bash", "shell" }, { "zsh", "shell" }, { "console", "shell" }, { "md", "markdown" } };
+                                            { "sh", "shell" }, { "bash", "shell" }, { "zsh", "shell" }, { "console", "shell" }, { "md", "markdown" } };
     char low[24];
     size_t k = 0;
     for (const char *t = tag && *tag ? tag : "c"; *t && k + 1 < sizeof(low); t++) low[k++] = (char)tolower((unsigned char)*t);

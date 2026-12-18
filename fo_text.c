@@ -1,4 +1,4 @@
-#include "fo_core.h"
+#include "fo_cg.h"
 static struct { char *const *owner; size_t off, len; } CODES[64];
 static int NCODES;
 void fo_frame_begin(void) { NCODES = 0; }
@@ -56,7 +56,7 @@ double fo_wrap_lines(int font, const char *s, size_t n, double w, size_t *brk, i
     for (int i = 0; i < *nb; i++) brk[i] = fo_line_starts[i];
     return k * FO_LINE_HEIGHT;
 }
-void fo_text_line(CGContextRef c, int font, const char *s, size_t a, size_t b, double x, double base, uint32_t col) {
+void fo_text_line(FoCanvas c, int font, const char *s, size_t a, size_t b, double x, double base, uint32_t col) {
     char buf[4096];
     size_t n = FO_MIN(b - a, sizeof(buf) - 1);
     while (n && (s[a + n - 1] == '\n')) n--;
@@ -64,7 +64,7 @@ void fo_text_line(CGContextRef c, int font, const char *s, size_t a, size_t b, d
     buf[n] = 0;
     if (n) fo_draw_text(c, font, buf, x, base, col, 1);
 }
-double fo_paragraph(CGContextRef c, int font, const char *s, double x, double y, double w, uint32_t col, FoRect clip) {
+double fo_paragraph(FoCanvas c, int font, const char *s, double x, double y, double w, uint32_t col, FoRect clip) {
     if (!s) return y;
     int n = fo_wrap(font, s, strlen(s), w);
     for (int i = 0; i < n; i++, y += FO_LINE_HEIGHT)
@@ -135,7 +135,7 @@ static size_t strip_inline(const char *s, size_t n, char *out, size_t cap, uint8
     out[k] = 0;
     return k;
 }
-static double pieces(CGContextRef c, int base, const char *t, const uint8_t *sty, size_t a, size_t b, double x, double y, uint32_t col) {
+static double pieces(FoCanvas c, int base, const char *t, const uint8_t *sty, size_t a, size_t b, double x, double y, uint32_t col) {
     char buf[512];
     while (a < b) {
         size_t e = a;
@@ -152,7 +152,7 @@ static double pieces(CGContextRef c, int base, const char *t, const uint8_t *sty
     }
     return x;
 }
-static double md_line(CGContextRef c, const char *t, const uint8_t *sty, size_t n, int base, double x, double y, double w, uint32_t col, FoRect clip) {
+static double md_line(FoCanvas c, const char *t, const uint8_t *sty, size_t n, int base, double x, double y, double w, uint32_t col, FoRect clip) {
     double cx = 0;
     for (size_t i = 0; i < n;) {
         size_t e = i, we;
@@ -161,7 +161,7 @@ static double md_line(CGContextRef c, const char *t, const uint8_t *sty, size_t 
         while (e < n && t[e] == ' ') e++;
         double ww = pieces(NULL, base, t, sty, i, we, 0, 0, 0);
         if (cx > 0 && cx + ww > w) { y += FO_LINE_HEIGHT; cx = 0; }
-        CGContextRef v = c && y + FO_LINE_HEIGHT >= clip.y && y <= clip.y + clip.h ? c : NULL;
+        FoCanvas v = c && y + FO_LINE_HEIGHT >= clip.y && y <= clip.y + clip.h ? c : NULL;
         if (cx == 0 && ww > w) {
             size_t m = i, q;
             do {
@@ -203,7 +203,7 @@ static int cells(const char *s, size_t n, const char **cs, size_t *cn, int max) 
         }
     return k;
 }
-static const char *md_table(CGContextRef c, const char *t, double x, double *py, double w, uint32_t col, FoRect clip) {
+static const char *md_table(FoCanvas c, const char *t, double x, double *py, double w, uint32_t col, FoRect clip) {
     enum { MC = 8 };
     const char *rows[256], *cs[MC];
     size_t rn[256], cn[MC];
@@ -243,7 +243,7 @@ static const char *md_table(CGContextRef c, const char *t, double x, double *py,
     *py = y + 8;
     return t;
 }
-static const char *md_code(CGContextRef c, const char *s, const char *l, const char *q, double x, double *py, double w, FoRect clip, char *const *owner) {
+static const char *md_code(FoCanvas c, const char *s, const char *l, const char *q, double x, double *py, double w, FoRect clip, char *const *owner) {
     const char *end = q;
     int nl = 0;
     while (*end) {
@@ -260,9 +260,8 @@ static const char *md_code(CGContextRef c, const char *s, const char *l, const c
     char tag[24] = "";
     size_t tl = 0;
     for (const char *t = l + 3; tl + 1 < sizeof(tag) && *t && *t != '\n' && *t != ' ' && *t != '`'; t++) tag[tl++] = *t;
-    CGPathRef rp = fo_rounded_rect(fo_rect(x, y + 2, w, h), 6);
-    fo_fill_color(c, 0xf6f8fa, 1); CGContextAddPath(c, rp); CGContextFillPath(c);
-    fo_stroke_color(c, 0xd6dbe3, 1); CGContextAddPath(c, rp); CGContextStrokePath(c); CGPathRelease(rp);
+    fo_fill_color(c, 0xf6f8fa, 1); fo_add_rounded_rect(c, fo_rect(x, y + 2, w, h), 6); fo_fill_path(c);
+    fo_stroke_color(c, 0xd6dbe3, 1); fo_add_rounded_rect(c, fo_rect(x, y + 2, w, h), 6); fo_stroke_path(c); 
     fo_horizontal_line(c, x, x + w, y + 22, 0xe1e5eb, 1);
     fo_draw_text(c, FO_FONT_SMALL, tag[0] ? tag : "code", x + 10, y + 16, 0x8a93a3, 1);
     if (NCODES < (int)FO_COUNT_OF(CODES) && owner) {
@@ -273,8 +272,8 @@ static const char *md_code(CGContextRef c, const char *s, const char *l, const c
         fo_draw_text(c, FO_FONT_SMALL_BOLD, "Copy", br.x + 7, br.y + 12, 0x3b4352, 1);
         fo_click_zone(br, FO_ZONE_CODE_COPY, NCODES++, 1);
     }
-    CGContextSaveGState(c);
-    CGContextClipToRect(c, fo_cgrect(fo_rect(x, y + 22, w - 6, h - 20)));
+    fo_save(c);
+    fo_clip(c, fo_rect(x, y + 22, w - 6, h - 20));
     double ly = y + 28, cw = fo_text_width(FO_FONT_MONO, "M");
     int st = 0;
     uint8_t cls[4096];
@@ -286,10 +285,10 @@ static const char *md_code(CGContextRef c, const char *s, const char *l, const c
         if (k) { fo_highlight_line(tag, buf, (int)k, cls, &st); fo_draw_text(c, FO_FONT_MONO, buf, x + 10, ly + 12, 0, 0); fo_draw_mono(c, FO_FONT_MONO, x + 10, ly + 12, buf, (int)k, cls, 0x1d2330, 0, 4000, cw); }
         t = le ? le + 1 : t + strlen(t);
     }
-    CGContextRestoreGState(c);
+    fo_restore(c);
     return nx;
 }
-double fo_markdown(CGContextRef c, const char *s, double x, double y, double w, uint32_t col, FoRect clip, char *const *owner) {
+double fo_markdown(FoCanvas c, const char *s, double x, double y, double w, uint32_t col, FoRect clip, char *const *owner) {
     if (!s) return y;
     char buf[8192];
     uint8_t sty[sizeof(buf)];

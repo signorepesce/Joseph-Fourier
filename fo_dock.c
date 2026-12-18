@@ -32,12 +32,12 @@ static FoDock *dock_of(int k, double w) {
     return &D[k];
 }
 const FoDock *fo_dock_get(int k) { return k >= 0 && k < FO_MAX_DOCKS ? &D[k] : NULL; }
-static void grip(CGContextRef c, double x, double y) {
+static void grip(FoCanvas c, double x, double y) {
     fo_fill_color(c, 0x9aa3b2, 1);
     for (int a = 0; a < 2; a++)
-        for (int b = 0; b < 3; b++) CGContextFillEllipseInRect(c, CGRectMake(x + a * 4, y + b * 4, 2, 2));
+        for (int b = 0; b < 3; b++) fo_fill_ellipse(c, fo_rect(x + a * 4, y + b * 4, 2, 2));
 }
-void fo_dock_draw(CGContextRef c, FoRect r, int k, const FoSection *s, const void *ctx) {
+void fo_dock_draw(FoCanvas c, FoRect r, int k, const FoSection *s, const void *ctx) {
     if (k < 0 || k >= NDOCK) return;
     FoDock *d = dock_of(k, r.w);
     AREA[k] = r;
@@ -54,10 +54,10 @@ void fo_dock_draw(CGContextRef c, FoRect r, int k, const FoSection *s, const voi
             if (t->btn) {
                 fo_header_arrow(c, fo_rect(cell.x, cell.y, cell.w, 20), 1, t->btn, t->bhot, t->barg);
             } else grip(c, cell.x + cell.w - 16, cell.y + 5);
-            CGContextSaveGState(c);
-            CGContextClipToRect(c, CGRectMake(cell.x, cell.y + 20, cell.w, cell.h - 20));
+            fo_save(c);
+            fo_clip(c, fo_rect(cell.x, cell.y + 20, cell.w, cell.h - 20));
             t->draw(c, fo_rect(cell.x, cell.y + 20, cell.w, cell.h - 20), ctx);
-            CGContextRestoreGState(c);
+            fo_restore(c);
             if (j < d->nc[i] - 1) {
                 fo_vertical_line(c, x + w - 1, y, y + h, 0xb5bcc6, 1);
                 fo_click_zone(fo_rect(x + w - 4, y, 7, h), FO_ZONE_DOCK_COLUMN_EDGE, k * 100 + i * 10 + j, 1);
@@ -74,10 +74,10 @@ void fo_dock_draw(CGContextRef c, FoRect r, int k, const FoSection *s, const voi
     FoRect t = CELL[k][DR.ti][DR.tj];
     FoRect m = DR.side == 0 ? fo_rect(t.x, t.y, t.w / 2, t.h) : DR.side == 1 ? fo_rect(t.x + t.w / 2, t.y, t.w / 2, t.h) : DR.side == 2 ? fo_rect(t.x, t.y, t.w, t.h / 2) : fo_rect(t.x, t.y + t.h / 2, t.w, t.h / 2);
     fo_fill_rect(c, m, 0x3a73e6, 0.18);
-    CGContextAddRect(c, CGRectMake(m.x + 1, m.y + 1, m.w - 2, m.h - 2));
+    fo_add_rect(c, fo_rect(m.x + 1, m.y + 1, m.w - 2, m.h - 2));
     fo_stroke_color(c, 0x3a73e6, 0.9);
-    CGContextSetLineWidth(c, 2);
-    CGContextStrokePath(c);
+    fo_line_width(c, 2);
+    fo_stroke_path(c);
 }
 static void find(const FoDock *d, int id, int *ri, int *rj) {
     *ri = *rj = -1;

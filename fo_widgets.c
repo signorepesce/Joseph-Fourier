@@ -4,54 +4,50 @@ int fo_click_zone_at(double x, double y) {
     for (int i = FO_STATE.nhot - 1; i >= 0; i--) if (FO_STATE.hot[i].enabled && fo_rect_contains(FO_STATE.hot[i].r, x, y)) return i;
     return -1;
 }
-void fo_progress_bar(CGContextRef c, FoRect r, double frac) {
-    CGPathRef p = fo_rounded_rect(r, r.h / 2);
+void fo_progress_bar(FoCanvas c, FoRect r, double frac) {
     fo_fill_color(c, 0xdfe3e8, 1);
-    CGContextAddPath(c, p);
-    CGContextFillPath(c);
-    CGPathRelease(p);
+    fo_add_rounded_rect(c, r, r.h / 2);
+    fo_fill_path(c);
     if (frac <= 0) return;
     FoRect f = fo_rect(r.x, r.y, FO_MAX(r.h, r.w * FO_MIN(frac, 1.0)), r.h);
-    CGPathRef q = fo_rounded_rect(f, r.h / 2);
-    fo_gradient_path(c, q, f, FO_GRADIENT2(0x6a9cf0, 0x3269d6));
-    CGPathRelease(q);
+    fo_add_rounded_rect(c, f, r.h / 2); fo_gradient_fill(c, f, FO_GRADIENT2(0x6a9cf0, 0x3269d6));
 }
-void fo_list_row(CGContextRef c, FoRect r, int sel, int kind) {
+void fo_list_row(FoCanvas c, FoRect r, int sel, int kind) {
     if (sel) {
         fo_gradient_rect(c, r, FO_GRADIENT2(0x3f97f3, 0x1366e0));
         if (kind == FO_ROW_SIDEBAR) fo_horizontal_line(c, r.x, r.x + r.w, r.y, 0x2b7de0, 1);
     } else if (kind == FO_ROW_RULED) fo_horizontal_line(c, r.x, r.x + r.w, r.y + r.h - 1, 0xe3e3e3, 1);
 }
-void fo_list_heading(CGContextRef c, double x, double y, double w, const char *title) { fo_draw_text_cut(c, FO_FONT_SMALL_BOLD, title, x, y + 12, w, 0x8a93a3, 1); }
-void fo_list_item(CGContextRef c, FoRect r, const char *title, int sel, int id, int arg) {
-    if (sel) { CGPathRef p = fo_rounded_rect(r, 5); fo_fill_color(c, 0xdde6f5, 1); CGContextAddPath(c, p); CGContextFillPath(c); CGPathRelease(p); }
+void fo_list_heading(FoCanvas c, double x, double y, double w, const char *title) { fo_draw_text_cut(c, FO_FONT_SMALL_BOLD, title, x, y + 12, w, 0x8a93a3, 1); }
+void fo_list_item(FoCanvas c, FoRect r, const char *title, int sel, int id, int arg) {
+    if (sel) { fo_fill_color(c, 0xdde6f5, 1); fo_add_rounded_rect(c, r, 5); fo_fill_path(c); }
     fo_click_zone(r, id, arg, 1);
     fo_draw_text_cut(c, FO_FONT_SMALL_BOLD, title, r.x + 8, r.y + r.h / 2 + 4, r.w - 16, sel ? 0x1f4e9f : 0x3b4352, 1);
 }
-void fo_close_button(CGContextRef c, FoRect cr, int show, int id, int arg) {
+void fo_close_button(FoCanvas c, FoRect cr, int show, int id, int arg) {
     int pr = fo_is_pressed(id, arg);
     if (show || pr) {
         fo_fill_color(c, 0x8a8a8a, pr ? 1 : 0.55);
-        CGContextFillEllipseInRect(c, CGRectMake(cr.x, cr.y, cr.w, cr.h));
+        fo_fill_ellipse(c, fo_rect(cr.x, cr.y, cr.w, cr.h));
         fo_stroke_color(c, 0xffffff, 1);
-        CGContextSetLineWidth(c, 1.5);
+        fo_line_width(c, 1.5);
         double a = cr.w * 0.32, b = cr.w * 0.68;
-        CGContextMoveToPoint(c, cr.x + a, cr.y + a); CGContextAddLineToPoint(c, cr.x + b, cr.y + b);
-        CGContextMoveToPoint(c, cr.x + b, cr.y + a); CGContextAddLineToPoint(c, cr.x + a, cr.y + b);
-        CGContextStrokePath(c);
+        fo_move_to(c, cr.x + a, cr.y + a); fo_line_to(c, cr.x + b, cr.y + b);
+        fo_move_to(c, cr.x + b, cr.y + a); fo_line_to(c, cr.x + a, cr.y + b);
+        fo_stroke_path(c);
     }
     fo_click_zone(cr, id, arg, 1);
 }
-void fo_tabs(CGContextRef c, FoRect r, FoRect bg, int n, int cur, int other, int keep, FoTabName name, int hot_tab, int hot_close) {
+void fo_tabs(FoCanvas c, FoRect r, FoRect bg, int n, int cur, int other, int keep, FoTabName name, int hot_tab, int hot_close) {
     if (r.h <= 0 || r.w <= 0) return;
-    fo_gradient_rect(c, bg, 3, (const uint32_t[]){ 0xebebeb, 0xd3d3d3, 0xb3b3b3 }, (const CGFloat[]){ 0, 0.55, 1 });
+    fo_gradient_rect(c, bg, 3, (const uint32_t[]){ 0xebebeb, 0xd3d3d3, 0xb3b3b3 }, (const double[]){ 0, 0.55, 1 });
     fo_horizontal_line(c, r.x, r.x + r.w, r.y + r.h - 1, 0x585858, 1);
     fo_horizontal_line(c, r.x, r.x + r.w, bg.y, 0xf7f7f7, 1);
     double tw = FO_CLAMP((r.w - 8) / FO_MAX(1, n), 90, 180);
     double x = r.x;
     int vis = FO_MAX(1, (int)((r.w - 8) / tw)), first = cur >= vis ? cur - vis + 1 : 0;
-    CGContextSaveGState(c);
-    CGContextClipToRect(c, fo_cgrect(r));
+    fo_save(c);
+    fo_clip(c, r);
     for (int i = first; i < n; i++) {
         if (x > r.x + r.w) break;
         FoRect t = fo_rect(x, r.y + 4, tw, r.h - 4);
@@ -61,13 +57,11 @@ void fo_tabs(CGContextRef c, FoRect r, FoRect bg, int n, int cur, int other, int
             fo_vertical_line(c, t.x, t.y, t.y + t.h, 0xa6a6a6, 1);
             fo_vertical_line(c, t.x + t.w - 1, t.y, t.y + t.h, 0xa6a6a6, 1);
         } else if (act) {
-            CGPathRef tp = fo_rounded_rect(fo_rect(t.x, t.y, t.w, t.h + 6), 5);
-            fo_gradient_path(c, tp, t, FO_GRADIENT2(0xfbfbfb, 0xf4f4f4));
-            CGContextAddPath(c, tp);
+            fo_add_rounded_rect(c, fo_rect(t.x, t.y, t.w, t.h + 6), 5); fo_gradient_fill(c, t, FO_GRADIENT2(0xfbfbfb, 0xf4f4f4));
+            fo_add_rounded_rect(c, fo_rect(t.x, t.y, t.w, t.h + 6), 5);
             fo_stroke_color(c, 0x8a8a8a, 1);
-            CGContextSetLineWidth(c, 1);
-            CGContextStrokePath(c);
-            CGPathRelease(tp);
+            fo_line_width(c, 1);
+            fo_stroke_path(c);
         } else {
             fo_vertical_line(c, t.x + t.w - 1, t.y + 5, t.y + t.h - 5, 0x9d9d9d, 1);
             fo_vertical_line(c, t.x + t.w, t.y + 5, t.y + t.h - 5, 0xe0e0e0, 0.8);
@@ -84,83 +78,79 @@ void fo_tabs(CGContextRef c, FoRect r, FoRect bg, int n, int cur, int other, int
         if (i != keep && cr.x + cr.w <= r.x + r.w) fo_close_button(c, cr, act, hot_close, i);
         x += tw;
     }
-    CGContextRestoreGState(c);
+    fo_restore(c);
 }
-void fo_header_arrow(CGContextRef c, FoRect hdr, int at_right, const char *glyph, int id, int arg) {
+void fo_header_arrow(FoCanvas c, FoRect hdr, int at_right, const char *glyph, int id, int arg) {
     fo_draw_text(c, FO_FONT_UI_BOLD, glyph, at_right ? hdr.x + hdr.w - 20 : hdr.x + 8, hdr.y + hdr.h / 2 + 5, 0x3b74dc, 1);
     fo_click_zone(fo_rect(at_right ? hdr.x + hdr.w - 26 : hdr.x, hdr.y, 26, hdr.h), id, arg, 1);
 }
-void fo_status_bar(CGContextRef c, FoRect r) {
+void fo_status_bar(FoCanvas c, FoRect r) {
     fo_gradient_rect(c, r, FO_GRADIENT2(0xe4e4e4, 0xc5c5c5));
     fo_horizontal_line(c, r.x, r.x + r.w, r.y, 0x8c8c8c, 1);
     fo_horizontal_line(c, r.x, r.x + r.w, r.y + 1, 0xf7f7f7, 0.8);
 }
-void fo_status_arrow(CGContextRef c, FoRect ar, FoRect bar, int open, int right, int id, int arg) {
-    CGPathRef ap = fo_rounded_rect(ar, 4);
-    if (fo_is_pressed(id, arg)) fo_gradient_path(c, ap, ar, FO_GRADIENT2(0xbdbdbd, 0xa5a5a5));
-    else if (open) fo_gradient_path(c, ap, ar, FO_GRADIENT4(0x7aa7ee, 0x4f86e3, 0x3b74dc, 0x2f66d2, 0.5));
-    else fo_gradient_path(c, ap, ar, FO_GRADIENT2(0xf7f7f7, 0xd9d9d9));
-    CGContextAddPath(c, ap);
+void fo_status_arrow(FoCanvas c, FoRect ar, FoRect bar, int open, int right, int id, int arg) {
+    fo_add_rounded_rect(c, ar, 4);
+    if (fo_is_pressed(id, arg)) fo_gradient_fill(c, ar, FO_GRADIENT2(0xbdbdbd, 0xa5a5a5));
+    else if (open) fo_gradient_fill(c, ar, FO_GRADIENT4(0x7aa7ee, 0x4f86e3, 0x3b74dc, 0x2f66d2, 0.5));
+    else fo_gradient_fill(c, ar, FO_GRADIENT2(0xf7f7f7, 0xd9d9d9));
+    fo_add_rounded_rect(c, ar, 4);
     fo_stroke_color(c, open ? 0x2552a8 : 0x8f8f8f, 1);
-    CGContextSetLineWidth(c, 1);
-    CGContextStrokePath(c);
-    CGPathRelease(ap);
+    fo_line_width(c, 1);
+    fo_stroke_path(c);
     double ax = ar.x + ar.w / 2, ay = ar.y + ar.h / 2;
     fo_fill_color(c, open ? 0xffffff : 0x4a4a4a, 1);
-    if (right) { CGContextMoveToPoint(c, ax + 2.5, ay - 4.5); CGContextAddLineToPoint(c, ax + 2.5, ay + 4.5); CGContextAddLineToPoint(c, ax - 3, ay); }
-    else { CGContextMoveToPoint(c, ax - 4.5, ay + 2.5); CGContextAddLineToPoint(c, ax + 4.5, ay + 2.5); CGContextAddLineToPoint(c, ax, ay - 3); }
-    CGContextClosePath(c);
-    CGContextFillPath(c);
+    if (right) { fo_move_to(c, ax + 2.5, ay - 4.5); fo_line_to(c, ax + 2.5, ay + 4.5); fo_line_to(c, ax - 3, ay); }
+    else { fo_move_to(c, ax - 4.5, ay + 2.5); fo_line_to(c, ax + 4.5, ay + 2.5); fo_line_to(c, ax, ay - 3); }
+    fo_close_path(c);
+    fo_fill_path(c);
     fo_click_zone(fo_rect(ar.x - 4, bar.y + 1, ar.w + 8, bar.h - 1), id, arg, 1);
 }
-void fo_panel_header(CGContextRef c, FoRect h) {
+void fo_panel_header(FoCanvas c, FoRect h) {
     fo_gradient_rect(c, h, FO_GRADIENT2(0xdedede, 0xbdbdbd));
     fo_horizontal_line(c, h.x, h.x + h.w, h.y, 0x7b7b7b, 1);
     fo_horizontal_line(c, h.x, h.x + h.w, h.y + 1, 0xf6f6f6, 0.9);
     fo_horizontal_line(c, h.x, h.x + h.w, h.y + h.h - 1, 0x8f8f8f, 1);
 }
-void fo_panel_fold_button(CGContextRef c, FoRect br, int right, int id, int arg) {
+void fo_panel_fold_button(FoCanvas c, FoRect br, int right, int id, int arg) {
     fo_small_button(c, br, "", id, arg);
     double ax = br.x + br.w / 2, ay = br.y + br.h / 2;
     fo_fill_color(c, 0x4a4a4a, 1);
-    if (right) { CGContextMoveToPoint(c, ax - 2.5, ay - 4.5); CGContextAddLineToPoint(c, ax - 2.5, ay + 4.5); CGContextAddLineToPoint(c, ax + 3, ay); }
-    else { CGContextMoveToPoint(c, ax - 4.5, ay - 2.5); CGContextAddLineToPoint(c, ax + 4.5, ay - 2.5); CGContextAddLineToPoint(c, ax, ay + 3); }
-    CGContextClosePath(c);
-    CGContextFillPath(c);
+    if (right) { fo_move_to(c, ax - 2.5, ay - 4.5); fo_line_to(c, ax - 2.5, ay + 4.5); fo_line_to(c, ax + 3, ay); }
+    else { fo_move_to(c, ax - 4.5, ay - 2.5); fo_line_to(c, ax + 4.5, ay - 2.5); fo_line_to(c, ax, ay + 3); }
+    fo_close_path(c);
+    fo_fill_path(c);
 }
-void fo_checkbox(CGContextRef c, double x, double y, int on) {
+void fo_checkbox(FoCanvas c, double x, double y, int on) {
     FoRect b = fo_rect(x, y, 13, 13);
-    CGPathRef p = fo_rounded_rect(b, 3);
-    if (on) fo_gradient_path(c, p, b, FO_GRADIENT2(0x6c9ff0, 0x2f66d2));
-    else fo_gradient_path(c, p, b, FO_GRADIENT2(0xffffff, 0xe6e6e6));
-    CGContextAddPath(c, p);
+    fo_add_rounded_rect(c, b, 3);
+    if (on) fo_gradient_fill(c, b, FO_GRADIENT2(0x6c9ff0, 0x2f66d2));
+    else fo_gradient_fill(c, b, FO_GRADIENT2(0xffffff, 0xe6e6e6));
+    fo_add_rounded_rect(c, b, 3);
     fo_stroke_color(c, on ? 0x2552a8 : 0x8f8f8f, 1);
-    CGContextSetLineWidth(c, 1);
-    CGContextStrokePath(c);
-    CGPathRelease(p);
+    fo_line_width(c, 1);
+    fo_stroke_path(c);
     if (!on) return;
     fo_stroke_color(c, 0xffffff, 1);
-    CGContextSetLineWidth(c, 1.8);
-    CGContextMoveToPoint(c, x + 3, y + 6.5);
-    CGContextAddLineToPoint(c, x + 5.5, y + 9.5);
-    CGContextAddLineToPoint(c, x + 10, y + 3.5);
-    CGContextStrokePath(c);
+    fo_line_width(c, 1.8);
+    fo_move_to(c, x + 3, y + 6.5);
+    fo_line_to(c, x + 5.5, y + 9.5);
+    fo_line_to(c, x + 10, y + 3.5);
+    fo_stroke_path(c);
 }
-void fo_stat_tile(CGContextRef c, FoRect t, const char *label, const char *val, const char *sub) {
-    CGPathRef p = fo_rounded_rect(t, 6);
-    CGContextAddPath(c, p);
+void fo_stat_tile(FoCanvas c, FoRect t, const char *label, const char *val, const char *sub) {
+    fo_add_rounded_rect(c, t, 6);
     fo_fill_color(c, 0xf6f8fb, 1);
-    CGContextFillPath(c);
-    CGContextAddPath(c, p);
+    fo_fill_path(c);
+    fo_add_rounded_rect(c, t, 6);
     fo_stroke_color(c, 0xe0e4ea, 1);
-    CGContextSetLineWidth(c, 1);
-    CGContextStrokePath(c);
-    CGPathRelease(p);
+    fo_line_width(c, 1);
+    fo_stroke_path(c);
     fo_draw_text_cut(c, FO_FONT_SMALL_BOLD, label, t.x + 8, t.y + 14, t.w - 16, 0x8a94a6, 1);
     fo_draw_text_cut(c, FO_FONT_UI_BOLD, val, t.x + 8, t.y + 32, t.w - 16, 0x1d1d1d, 1);
     fo_draw_text_cut(c, FO_FONT_SMALL, sub, t.x + 8, t.y + 47, t.w - 16, 0x6b7280, 1);
 }
-void fo_line_chart(CGContextRef c, FoRect r, const char *title, const char *val, const char *peak, const float *d, int cap, int n, int head, double maxv, uint32_t col) {
+void fo_line_chart(FoCanvas c, FoRect r, const char *title, const char *val, const char *peak, const float *d, int cap, int n, int head, double maxv, uint32_t col) {
     fo_draw_text(c, FO_FONT_SMALL_BOLD, title, r.x, r.y + 12, 0x5a6478, 1);
     double tw = fo_text_width(FO_FONT_SMALL_BOLD, title);
     fo_draw_text(c, FO_FONT_UI_BOLD, val, r.x + tw + 8, r.y + 13, 0x1d1d1d, 1);
@@ -171,62 +161,51 @@ void fo_line_chart(CGContextRef c, FoRect r, const char *title, const char *val,
     for (int k = 1; k < 4; k++) fo_horizontal_line(c, g.x, g.x + g.w, g.y + g.h * k / 4, 0xe3e7ec, 1);
     int m = FO_MIN(n, (int)g.w);
     if (m < 2 || maxv <= 0) return;
-    CGMutablePathRef p = CGPathCreateMutable();
-    for (int i = 0; i < m; i++) {
-        int idx = (head - m + i + cap) % cap;
-        double x = g.x + g.w - (m - 1 - i) * (g.w / FO_MAX(m - 1, 1)) , y = g.y + g.h - FO_MIN(1.0, d[idx] / maxv) * (g.h - 2);
-        if (!i) CGPathMoveToPoint(p, NULL, x, g.y + g.h);
-        CGPathAddLineToPoint(p, NULL, x, y);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < m; i++) {
+            int idx = (head - m + i + cap) % cap;
+            double x = g.x + g.w - (m - 1 - i) * (g.w / FO_MAX(m - 1, 1)), y = g.y + g.h - FO_MIN(1.0, d[idx] / maxv) * (g.h - 2);
+            if (!i && !pass) fo_move_to(c, x, g.y + g.h);
+            if (!i && pass) fo_move_to(c, x, y);
+            else fo_line_to(c, x, y);
+        }
+        if (pass) break;
+        fo_line_to(c, g.x + g.w, g.y + g.h);
+        fo_close_path(c);
+        fo_fill_color(c, col, 0.18);
+        fo_fill_path(c);
     }
-    CGPathAddLineToPoint(p, NULL, g.x + g.w, g.y + g.h);
-    CGPathCloseSubpath(p);
-    CGContextAddPath(c, p);
-    fo_fill_color(c, col, 0.18);
-    CGContextFillPath(c);
-    CGMutablePathRef q = CGPathCreateMutable();
-    for (int i = 0; i < m; i++) {
-        int idx = (head - m + i + cap) % cap;
-        double x = g.x + g.w - (m - 1 - i) * (g.w / FO_MAX(m - 1, 1)), y = g.y + g.h - FO_MIN(1.0, d[idx] / maxv) * (g.h - 2);
-        if (!i) CGPathMoveToPoint(q, NULL, x, y);
-        else CGPathAddLineToPoint(q, NULL, x, y);
-    }
-    CGContextAddPath(c, q);
     fo_stroke_color(c, col, 1);
-    CGContextSetLineWidth(c, 1.5);
-    CGContextStrokePath(c);
-    CGPathRelease(p);
-    CGPathRelease(q);
+    fo_line_width(c, 1.5);
+    fo_stroke_path(c);
 }
-double fo_pill(CGContextRef c, double x, double y, const char *label, int on, int id, int arg, double maxw) {
+double fo_pill(FoCanvas c, double x, double y, const char *label, int on, int id, int arg, double maxw) {
     double w = FO_MIN(fo_text_width(FO_FONT_SMALL_BOLD, label) + 18, FO_MAX(40.0, maxw));
     FoRect r = fo_rect(x, y, w, 20);
-    CGPathRef p = fo_rounded_rect(r, 10);
-    if (on) fo_gradient_path(c, p, r, FO_GRADIENT4(0x8db2f2, 0x5d8fe7, 0x4479e0, 0x3269d6, 0.5));
-    else if (fo_is_pressed(id, arg)) fo_gradient_path(c, p, r, FO_GRADIENT2(0xbdbdbd, 0xa5a5a5));
-    else fo_gradient_path(c, p, r, FO_GRADIENT2(0xfdfdfd, 0xe4e7eb));
+    fo_add_rounded_rect(c, r, 10);
+    if (on) fo_gradient_fill(c, r, FO_GRADIENT4(0x8db2f2, 0x5d8fe7, 0x4479e0, 0x3269d6, 0.5));
+    else if (fo_is_pressed(id, arg)) fo_gradient_fill(c, r, FO_GRADIENT2(0xbdbdbd, 0xa5a5a5));
+    else fo_gradient_fill(c, r, FO_GRADIENT2(0xfdfdfd, 0xe4e7eb));
     fo_stroke_color(c, on ? 0x1f4e9f : 0x9aa3b0, 1);
-    CGContextSetLineWidth(c, 1);
-    CGContextAddPath(c, p);
-    CGContextStrokePath(c);
-    CGPathRelease(p);
+    fo_line_width(c, 1);
+    fo_add_rounded_rect(c, r, 10);
+    fo_stroke_path(c);
     fo_draw_text_cut(c, FO_FONT_SMALL_BOLD, label, x + 9, y + 14, w - 16, on ? 0xffffff : 0x3b4352, 1);
     fo_click_zone(r, id, arg, 1);
     return x + w + 6;
 }
-double fo_badge(CGContextRef c, const char *s, double x, double y, double maxw, uint32_t bg, uint32_t fg, uint32_t bd, int bold) {
+double fo_badge(FoCanvas c, const char *s, double x, double y, double maxw, uint32_t bg, uint32_t fg, uint32_t bd, int bold) {
     int f = bold ? FO_FONT_SMALL_BOLD : FO_FONT_SMALL;
     double w = FO_MIN(fo_text_width(f, s) + 12, maxw);
     if (w < 24) return 0;
     FoRect p = fo_rect(x, y, w, 15);
-    CGPathRef pp = fo_rounded_rect(p, 7.5);
-    CGContextAddPath(c, pp);
+    fo_add_rounded_rect(c, p, 7.5);
     fo_fill_color(c, bg, 1);
-    CGContextFillPath(c);
-    CGContextAddPath(c, pp);
+    fo_fill_path(c);
+    fo_add_rounded_rect(c, p, 7.5);
     fo_stroke_color(c, bd, 1);
-    CGContextSetLineWidth(c, 1);
-    CGContextStrokePath(c);
-    CGPathRelease(pp);
+    fo_line_width(c, 1);
+    fo_stroke_path(c);
     fo_draw_text_cut(c, f, s, x + 6, y + 11, w - 12, fg, 1);
     return w;
 }
@@ -241,7 +220,7 @@ int fo_pills_rows(const FoPill *p, int n, double w) {
     }
     return rows;
 }
-double fo_pills(CGContextRef c, const FoPill *p, int n, double x0, double y, double w) {
+double fo_pills(FoCanvas c, const FoPill *p, int n, double x0, double y, double w) {
     double x = x0;
     for (int k = 0; k < n; k++) {
         if (x > x0 && x + pill_w(p[k].s, w) > x0 + w) { x = x0; y += 26; }
@@ -292,16 +271,14 @@ int fo_reorder_release(void) {
     fo_reorder_state = (FoReorder){ 0 };
     return was;
 }
-void fo_reorder_mark(CGContextRef c, const FoOrder *o) {
+void fo_reorder_mark(FoCanvas c, const FoOrder *o) {
     if (!fo_reorder_state.live) return;
     for (int i = 0; i < FO_STATE.nhot; i++) {
         int k = 0;
         if (item_of(&FO_STATE.hot[i], &k, o) != fo_reorder_state.item || k != fo_reorder_state.strip) continue;
-        CGPathRef p = fo_rounded_rect(FO_STATE.hot[i].r, 4);
-        CGContextAddPath(c, p);
+        fo_add_rounded_rect(c, FO_STATE.hot[i].r, 4);
         fo_fill_color(c, 0x000000, 0.16);
-        CGContextFillPath(c);
-        CGPathRelease(p);
+        fo_fill_path(c);
     }
 }
 static double prefix_w(const FoTextEdit *e, size_t k) {
@@ -315,21 +292,19 @@ static double field_off(FoRect r, const FoTextEdit *e) {
     double cw = prefix_w(e, e->caret), room = r.w - 18;
     return cw > room ? cw - room : 0;
 }
-double fo_text_field(CGContextRef c, FoRect r, const FoTextEdit *e, const char *placeholder, int focused, int id) {
-    CGPathRef p = fo_rounded_rect(r, 5);
+double fo_text_field(FoCanvas c, FoRect r, const FoTextEdit *e, const char *placeholder, int focused, int id) {
     fo_fill_color(c, 0xffffff, 1);
-    CGContextAddPath(c, p);
-    CGContextFillPath(c);
+    fo_add_rounded_rect(c, r, 5);
+    fo_fill_path(c);
     fo_stroke_color(c, focused ? 0x3b74dc : 0x9aa3b0, 1);
-    CGContextSetLineWidth(c, focused ? 2 : 1);
-    CGContextAddPath(c, p);
-    CGContextStrokePath(c);
-    CGContextSetLineWidth(c, 1);
-    CGPathRelease(p);
+    fo_line_width(c, focused ? 2 : 1);
+    fo_add_rounded_rect(c, r, 5);
+    fo_stroke_path(c);
+    fo_line_width(c, 1);
     fo_click_zone(r, id, 0, 1);
     double tx = r.x + 8 - field_off(r, e), base = r.y + r.h / 2 + 5;
-    CGContextSaveGState(c);
-    CGContextClipToRect(c, fo_cgrect(fo_rect(r.x + 3, r.y, r.w - 6, r.h)));
+    fo_save(c);
+    fo_clip(c, fo_rect(r.x + 3, r.y, r.w - 6, r.h));
     if (!e->n) fo_draw_text(c, FO_FONT_UI, placeholder, r.x + 8, base, 0x9aa3b0, 1);
     else {
         if (focused && e->anchor != e->caret) {
@@ -344,7 +319,7 @@ double fo_text_field(CGContextRef c, FoRect r, const FoTextEdit *e, const char *
     }
     double cx = tx + prefix_w(e, e->caret);
     if (focused) fo_fill_rect(c, fo_rect(cx, r.y + 5, 1.5, r.h - 10), 0x1366e0, 1);
-    CGContextRestoreGState(c);
+    fo_restore(c);
     return cx;
 }
 size_t fo_text_field_index(FoRect r, const FoTextEdit *e, double x) {
@@ -381,7 +356,7 @@ int fo_text_area_lines(const FoTextEdit *e, const char *marked, double w) {
     free(t);
     return nl;
 }
-void fo_text_area(CGContextRef c, FoRect r, const FoTextEdit *e, const char *marked, const char *placeholder, int focused, int maxl, int id, double caret[3]) {
+void fo_text_area(FoCanvas c, FoRect r, const FoTextEdit *e, const char *marked, const char *placeholder, int focused, int maxl, int id, double caret[3]) {
     fo_click_zone(r, id, 0, 1);
     size_t ml = marked ? strlen(marked) : 0, n;
     char *t = area_text(e, marked, &n);
@@ -452,7 +427,7 @@ FoRect fo_panes_layout(FoPane *p, int n, FoRect area, double min_center, FoRect 
     PN = n;
     return fo_rect(lx, area.y, rx - lx, area.h);
 }
-void fo_panes_draw(CGContextRef c, FoRect hdr) {
+void fo_panes_draw(FoCanvas c, FoRect hdr) {
     double lx = hdr.x, rx = hdr.x + hdr.w;
     for (int i = 0; i < PN; i++) {
         FoRect r = PR[i];
@@ -470,7 +445,7 @@ double fo_panes_inset(int right) {
     for (int i = 0; i < PN; i++) if (PR[i].w <= 0 && !PP[i].right == !right) w += 26;
     return w;
 }
-void fo_pane_header(CGContextRef c, FoRect hdr, const char *title, int i) {
+void fo_pane_header(FoCanvas c, FoRect hdr, const char *title, int i) {
     int right = PP && i >= 0 && i < PN && PP[i].right;
     char t[200];
     snprintf(t, sizeof(t), "%s%s", right ? "     " : "", title);
@@ -610,10 +585,10 @@ int fo_reader_menu(int i, double x, double y) {
     default: return 0;
     }
 }
-static void reader_page(CGContextRef c, FoRect page, int half, const char *title, char *const *owner) {
+static void reader_page(FoCanvas c, FoRect page, int half, const char *title, char *const *owner) {
     FoReader *R = &fo_reader;
-    CGContextSaveGState(c);
-    CGContextClipToRect(c, fo_cgrect(page));
+    fo_save(c);
+    fo_clip(c, page);
     fo_click_zone(page, FO_ZONE_TEXT, half, 1);
     double w = FO_MIN(page.w - 56, 860.0), x = page.x + (page.w - w) / 2;
     double y = page.y + 18 - R->sy[half], y0 = y;
@@ -621,14 +596,14 @@ static void reader_page(CGContextRef c, FoRect page, int half, const char *title
     y = fo_markdown(c, owner && *owner ? *owner : "(empty)", x, y, w, 0x1d2330, page, owner);
     R->h[half] = y - y0 + 30;
     fo_selection_draw(c);
-    CGContextRestoreGState(c);
+    fo_restore(c);
     fo_scrollbar(c, page, R->h[half], &R->sy[half]);
 }
 static const char *reader_tab_name(int i, char *buf, size_t cap) {
     if (RDOC && i >= 0 && i < fo_reader.n) RDOC(fo_reader.doc[i], buf, cap);
     return buf;
 }
-void fo_reader_draw(CGContextRef c, FoRect r, FoDocumentText doc, FoPageDraw page) {
+void fo_reader_draw(FoCanvas c, FoRect r, FoDocumentText doc, FoPageDraw page) {
     FoReader *R = &fo_reader;
     RDOC = doc;
     if (R->n <= 0) { R->open = 0; return; }
@@ -672,33 +647,32 @@ int fo_handle_click(int id, int arg) {
     default: return 0;
     }
 }
-void fo_hint(CGContextRef c, FoRect r, const char *label) {
-    CGPathRef p = fo_rounded_rect(r, 4);
-    fo_gradient_path(c, p, r, FO_GRADIENT2(0xf2f4f7, 0xe3e7ed));
-    CGContextAddPath(c, p);
+void fo_hint(FoCanvas c, FoRect r, const char *label) {
+    fo_add_rounded_rect(c, r, 4); fo_gradient_fill(c, r, FO_GRADIENT2(0xf2f4f7, 0xe3e7ed));
+    fo_add_rounded_rect(c, r, 4);
     fo_stroke_color(c, 0xcdd3dc, 1);
-    CGContextSetLineWidth(c, 1);
-    CGContextStrokePath(c);
-    CGPathRelease(p);
+    fo_line_width(c, 1);
+    fo_stroke_path(c);
     double tw = FO_MIN(fo_text_width(FO_FONT_SMALL, label), r.w - 4);
     fo_draw_text_cut(c, FO_FONT_SMALL, label, r.x + (r.w - tw) / 2, r.y + r.h / 2 + 4, r.w - 4, 0x6b7585, 1);
 }
-void fo_bulb(CGContextRef c, FoRect r) {
+void fo_bulb(FoCanvas c, FoRect r) {
     double cx = r.x + r.w / 2, rd = FO_MIN(r.w * 0.45, r.h * 0.3), cy = r.y + rd + 1.5;
-    CGRect g = CGRectMake(cx - rd, cy - rd, rd * 2, rd * 2);
-    CGContextSaveGState(c);
-    CGContextAddEllipseInRect(c, g);
-    CGContextClip(c);
-    fo_gradient_rect(c, fo_rect(g.origin.x, g.origin.y, g.size.width, g.size.height), FO_GRADIENT2(0xfff3a6, 0xf0b81c));
-    CGContextRestoreGState(c);
+    FoRect g = fo_rect(cx - rd, cy - rd, rd * 2, rd * 2);
+    fo_save(c);
+    fo_add_ellipse(c, g);
+    fo_clip_path(c);
+    fo_gradient_rect(c, g, FO_GRADIENT2(0xfff3a6, 0xf0b81c));
+    fo_restore(c);
     fo_stroke_color(c, 0xb07d00, 1);
-    CGContextSetLineWidth(c, 1);
-    CGContextStrokeEllipseInRect(c, g);
+    fo_line_width(c, 1);
+    fo_stroke_ellipse(c, g);
     fo_fill_color(c, 0x8a8f9a, 1);
-    CGContextFillRect(c, CGRectMake(cx - rd * 0.55, cy + rd + 0.5, rd * 1.1, 1.6));
-    CGContextFillRect(c, CGRectMake(cx - rd * 0.4, cy + rd + 2.6, rd * 0.8, 1.4));
+    fo_add_rect(c, fo_rect(cx - rd * 0.55, cy + rd + 0.5, rd * 1.1, 1.6));
+    fo_add_rect(c, fo_rect(cx - rd * 0.4, cy + rd + 2.6, rd * 0.8, 1.4));
+    fo_fill_path(c);
 }
-double fo_counts(CGContextRef c, double right, double y, int err, int warn, int ok, int id, int arg) {
+double fo_counts(FoCanvas c, double right, double y, int err, int warn, int ok, int id, int arg) {
     char e[24], w[24];
     snprintf(e, sizeof(e), "%d", err);
     snprintf(w, sizeof(w), "%d", warn);
@@ -706,21 +680,17 @@ double fo_counts(CGContextRef c, double right, double y, int err, int warn, int 
     double wd = !err && !warn ? (ok ? 22 : 0) : we + ww + (err && warn ? 4 : 0) + 12;
     if (wd <= 0) return 0;
     FoRect r = fo_rect(right - wd, y, wd, 18);
-    CGPathRef p = fo_rounded_rect(r, 9);
-    CGContextSaveGState(c);
-    CGColorRef sh = CGColorCreateGenericRGB(0, 0, 0, 0.18);
-    CGContextSetShadowWithColor(c, CGSizeMake(0, 1), 3, sh);
-    CGContextAddPath(c, p);
+    fo_save(c);
+    fo_shadow(c, 0, 1, 3, 0x000000, 0.18);
+    fo_add_rounded_rect(c, r, 9);
     fo_fill_color(c, 0xffffff, 0.92);
-    CGContextFillPath(c);
-    CGContextRestoreGState(c);
-    CGColorRelease(sh);
-    fo_gradient_path(c, p, r, FO_GRADIENT2(0xfbfbfc, 0xeceef2));
-    CGContextAddPath(c, p);
+    fo_fill_path(c);
+    fo_restore(c);
+    fo_add_rounded_rect(c, r, 9); fo_gradient_fill(c, r, FO_GRADIENT2(0xfbfbfc, 0xeceef2));
+    fo_add_rounded_rect(c, r, 9);
     fo_stroke_color(c, fo_is_pressed(id, arg) ? 0x7f8a9c : 0xc3c9d2, 1);
-    CGContextSetLineWidth(c, 1);
-    CGContextStrokePath(c);
-    CGPathRelease(p);
+    fo_line_width(c, 1);
+    fo_stroke_path(c);
     double x = r.x + 6;
     if (!err && !warn) fo_draw_text(c, FO_FONT_SMALL_BOLD, "✓", r.x + 6, y + 13, 0x2a8a1f, 1);
     if (err) { fo_draw_text(c, FO_FONT_SMALL_BOLD, "✕", x, y + 13, 0xd0342c, 1); fo_draw_text(c, FO_FONT_SMALL_BOLD, e, x + 12, y + 13, 0x5a2420, 1); x += we + 4; }
