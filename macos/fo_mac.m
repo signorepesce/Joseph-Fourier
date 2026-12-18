@@ -14,6 +14,7 @@ static int g_std[4];
 @implementation FoView {
     NSString *_marked;
     NSTrackingArea *_ta;
+    FoCanvas _canvas;
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return YES; }
@@ -34,7 +35,10 @@ static int g_std[4];
 - (void)mouseMoved:(NSEvent *)e { NSPoint p = [self at:e]; [self cursorAt:p]; fo_app_mouse_moved(p.x, p.y); }
 - (void)cursorUpdate:(NSEvent *)e { [self cursorAt:[self at:e]]; }
 - (void)drawRect:(NSRect)dirty {
-    fo_app_draw(fo_canvas_wrap(NSGraphicsContext.currentContext.CGContext), self.bounds.size.width, self.bounds.size.height);
+    NSSize s = self.bounds.size;
+    _canvas = fo_canvas_resize(_canvas, s.width, s.height, self.window ? self.window.backingScaleFactor : 2);
+    fo_app_draw(_canvas, s.width, s.height);
+    fo_canvas_blit(_canvas, NSGraphicsContext.currentContext.CGContext, s.width, s.height);
 }
 - (void)keyDown:(NSEvent *)e {
     if ((e.modifierFlags & NSEventModifierFlagShift) && (e.keyCode == 36 || e.keyCode == 76) && !_marked.length) { fo_app_key_command("insertNewlineShift:"); return; }

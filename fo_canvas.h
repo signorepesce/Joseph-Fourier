@@ -9,6 +9,7 @@ typedef struct FoCanvasData *FoCanvas;
 typedef struct FoImageData *FoImage;
 FoCanvas fo_canvas_new(double w, double h, double scale);
 void fo_canvas_free(FoCanvas c);
+FoCanvas fo_canvas_resize(FoCanvas c, double w, double h, double scale);
 uint8_t *fo_canvas_pixels(FoCanvas c, size_t *stride, int *pw, int *ph);
 FoImage fo_canvas_image(FoCanvas c);
 void fo_save(FoCanvas c);

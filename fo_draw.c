@@ -1,5 +1,7 @@
-#include "fo_cg.h"
-static CTFontRef FONTS[FO_FONT_COUNT];
+#include "fo_canvas_impl.h"
+#include "fo_font.h"
+typedef struct { const FoFace *f; double size; } Font;
+static Font FONTS[FO_FONT_COUNT];
 double PK = 1;
 double GCW = 0;
 static const uint32_t PAL[FO_TOKEN_COUNT] = {
@@ -7,70 +9,124 @@ static const uint32_t PAL[FO_TOKEN_COUNT] = {
     [FO_TOKEN_NUMBER] = 0x1C00CF, [FO_TOKEN_COMMENT] = 0x007400, [FO_TOKEN_PREPROC] = 0x643820, [FO_TOKEN_FUNC] = 0x2E0D6E,
     [FO_TOKEN_CONST] = 0x643820,
 };
-static CTFontRef mkfont(CFStringRef name, double size) { return CTFontCreateWithName(name, size, NULL); }
-CTFontRef fo_font(int font) { return FONTS[font]; }
-double fo_font_ascent(int font) { return CTFontGetAscent(FONTS[font]); }
-void fo_fonts_init(double size) {
-    for (int i = 0; i < FO_FONT_COUNT; i++) if (FONTS[i]) { CFRelease(FONTS[i]); FONTS[i] = NULL; }
-    double ms = size / FO_ZOOM;
-    FONTS[FO_FONT_MONO] = mkfont(CFSTR("Menlo-Regular"), ms);
-    FONTS[FO_FONT_UI] = mkfont(CFSTR("HelveticaNeue"), 12.5);
-    FONTS[FO_FONT_UI_BOLD] = mkfont(CFSTR("HelveticaNeue-Bold"), 12);
-    FONTS[FO_FONT_TITLE] = mkfont(CFSTR("HelveticaNeue-Bold"), 15);
-    FONTS[FO_FONT_SMALL] = mkfont(CFSTR("HelveticaNeue"), 11);
-    FONTS[FO_FONT_SMALL_BOLD] = mkfont(CFSTR("HelveticaNeue-Bold"), 10.5);
-    FONTS[FO_FONT_BIG] = mkfont(CFSTR("HelveticaNeue-Bold"), 40);
-    FONTS[FO_FONT_GUTTER] = mkfont(CFSTR("Menlo-Regular"), FO_MAX(8.0, size - 2) / FO_ZOOM);
-    FONTS[FO_FONT_MONO_BOLD] = mkfont(CFSTR("Menlo-Bold"), ms);
-    FONTS[FO_FONT_MONO_ITALIC] = mkfont(CFSTR("Menlo-Italic"), ms);
-    double zk = size / 12.0;
-    FONTS[FO_FONT_ZUI] = mkfont(CFSTR("HelveticaNeue"), 12.5 * zk);
-    FONTS[FO_FONT_ZUI_BOLD] = mkfont(CFSTR("HelveticaNeue-Bold"), 12 * zk);
-    FONTS[FO_FONT_ZTITLE] = mkfont(CFSTR("HelveticaNeue-Bold"), 15 * zk);
-    FONTS[FO_FONT_ZSMALL] = mkfont(CFSTR("HelveticaNeue"), 11 * zk);
-    FONTS[FO_FONT_ZSMALL_BOLD] = mkfont(CFSTR("HelveticaNeue-Bold"), 10.5 * zk);
-    CTFontRef m = FONTS[FO_FONT_MONO];
-    FO_STATE.asc = CTFontGetAscent(m);
-    FO_STATE.desc = CTFontGetDescent(m);
-    FO_STATE.lh = round((FO_STATE.asc + FO_STATE.desc) * FO_ZOOM + 2.5) / FO_ZOOM;
-    UniChar ch = 'M';
-    CGGlyph g;
-    CGSize adv;
-    CTFontGetGlyphsForCharacters(m, &ch, &g, 1);
-    CTFontGetAdvancesForGlyphs(m, kCTFontOrientationHorizontal, &g, &adv, 1);
-    FO_STATE.cw = adv.width;
-    CTFontGetGlyphsForCharacters(FONTS[FO_FONT_GUTTER], &ch, &g, 1);
-    CTFontGetAdvancesForGlyphs(FONTS[FO_FONT_GUTTER], kCTFontOrientationHorizontal, &g, &adv, 1);
-    GCW = adv.width;
+#if defined(_WIN32)
+static const char *const SRC[5][2] = { { "C:/Windows/Fonts/segoeui.ttf", "" }, { "C:/Windows/Fonts/segoeuib.ttf", "" }, { "C:/Windows/Fonts/consola.ttf", "" }, { "C:/Windows/Fonts/consolab.ttf", "" }, { "C:/Windows/Fonts/consolai.ttf", "" } };
+static const char *const FALLBACK[] = { "C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/arialuni.ttf", "C:/Windows/Fonts/arial.ttf" };
+#elif defined(__APPLE__)
+static const char *const SRC[5][2] = { { "/System/Library/Fonts/HelveticaNeue.ttc", "HelveticaNeue" }, { "/System/Library/Fonts/HelveticaNeue.ttc", "HelveticaNeue-Bold" }, { "/System/Library/Fonts/Menlo.ttc", "Menlo-Regular" }, { "/System/Library/Fonts/Menlo.ttc", "Menlo-Bold" }, { "/System/Library/Fonts/Menlo.ttc", "Menlo-Italic" } };
+static const char *const FALLBACK[] = { "/System/Library/Fonts/LucidaGrande.ttc", "/System/Library/Fonts/STHeiti Light.ttc", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/System/Library/Fonts/Apple Symbols.ttf", "/System/Library/Fonts/Menlo.ttc", "/System/Library/Fonts/Geneva.ttf" };
+#else
+static const char *const SRC[5][2] = { { "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf", "" } };
+static const char *const FALLBACK[] = { "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/freefont/FreeSerif.ttf" };
+#endif
+static const FoFace *FALL[FO_COUNT_OF(FALLBACK)];
+static const FoFace *face(int k) {
+    static const FoFace *F[5];
+    static int tried[5];
+    if (!tried[k]) { tried[k] = 1; F[k] = fo_face_open(SRC[k][0], SRC[k][1]); }
+    for (int i = 0; !F[k] && i < 5; i++) if (i != k && tried[i] && F[i]) return F[i];
+    return F[k];
 }
-void fo_fill_rect(FoCanvas c, FoRect r, uint32_t hex, double a) {
-    if (r.w <= 0 || r.h <= 0) return;
-    fo_fill_color(c, hex, a);
-    fo_add_rect(c, r);
-    fo_fill_path(c);
+int fo_utf8_decode(const unsigned char *s, int n, uint32_t *cp) {
+    unsigned c = s[0];
+    if (c < 0x80) { *cp = c; return 1; }
+    if ((c >> 5) == 6 && n >= 2 && (s[1] & 0xC0) == 0x80) {
+        *cp = ((c & 0x1F) << 6) | (s[1] & 0x3F);
+        if (*cp >= 0x80) return 2;
+    } else if ((c >> 4) == 14 && n >= 3 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
+        *cp = ((c & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F);
+        if (*cp >= 0x800 && !(*cp >= 0xD800 && *cp <= 0xDFFF)) return 3;
+    } else if ((c >> 3) == 30 && n >= 4 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) {
+        *cp = ((c & 0x07) << 18) | ((s[1] & 0x3F) << 12) | ((s[2] & 0x3F) << 6) | (s[3] & 0x3F);
+        if (*cp >= 0x10000 && *cp <= 0x10FFFF) return 4;
+    }
+    *cp = 0xFFFD;
+    return 1;
+}
+typedef struct { const FoFace *f; int g; } Gl;
+static Gl glyph(const FoFace *f, uint32_t cp) {
+    static struct { uint32_t cp; const FoFace *base, *f; int g; } C[1024];
+    int g = fo_face_glyph(f, cp);
+    if (g || cp < 0x20) return (Gl){ f, g };
+    unsigned h = (cp * 2654435761u) & 1023;
+    if (C[h].base == f && C[h].cp == cp) return (Gl){ C[h].f, C[h].g };
+    Gl q = { f, 0 };
+    for (size_t i = 0; i < FO_COUNT_OF(FALL) && !q.g; i++) if (FALL[i] && (g = fo_face_glyph(FALL[i], cp)) != 0) q = (Gl){ FALL[i], g };
+    C[h].cp = cp; C[h].base = f; C[h].f = q.f; C[h].g = q.g;
+    return q;
+}
+double fo_glyph_advance(int font, uint32_t cp) {
+    const Font *F = &FONTS[font];
+    if (!F->f) return 0;
+    Gl q = glyph(F->f, cp);
+    return fo_face_advance(q.f, q.g) * F->size;
+}
+static Font mk(int k, double size) { return (Font){ face(k), size }; }
+double fo_font_ascent(int font) { return FONTS[font].f ? fo_face_ascent(FONTS[font].f) * FONTS[font].size : 0; }
+static double descent(int font) { return FONTS[font].f ? fo_face_descent(FONTS[font].f) * FONTS[font].size : 0; }
+void fo_fonts_init(double size) {
+    double ms = size / FO_ZOOM, zk = size / 12.0;
+    for (size_t i = 0; i < FO_COUNT_OF(FALL); i++) if (!FALL[i]) FALL[i] = fo_face_open(FALLBACK[i], "");
+    FONTS[FO_FONT_MONO] = mk(2, ms); FONTS[FO_FONT_UI] = mk(0, 12.5); FONTS[FO_FONT_UI_BOLD] = mk(1, 12); FONTS[FO_FONT_TITLE] = mk(1, 15);
+    FONTS[FO_FONT_SMALL] = mk(0, 11); FONTS[FO_FONT_SMALL_BOLD] = mk(1, 10.5); FONTS[FO_FONT_BIG] = mk(1, 40);
+    FONTS[FO_FONT_GUTTER] = mk(2, FO_MAX(8.0, size - 2) / FO_ZOOM); FONTS[FO_FONT_MONO_BOLD] = mk(3, ms); FONTS[FO_FONT_MONO_ITALIC] = mk(4, ms);
+    FONTS[FO_FONT_ZUI] = mk(0, 12.5 * zk); FONTS[FO_FONT_ZUI_BOLD] = mk(1, 12 * zk); FONTS[FO_FONT_ZTITLE] = mk(1, 15 * zk);
+    FONTS[FO_FONT_ZSMALL] = mk(0, 11 * zk); FONTS[FO_FONT_ZSMALL_BOLD] = mk(1, 10.5 * zk);
+    FO_STATE.asc = fo_font_ascent(FO_FONT_MONO);
+    FO_STATE.desc = descent(FO_FONT_MONO);
+    FO_STATE.lh = round((FO_STATE.asc + FO_STATE.desc) * FO_ZOOM + 2.5) / FO_ZOOM;
+    FO_STATE.cw = fo_glyph_advance(FO_FONT_MONO, 'M');
+    GCW = fo_glyph_advance(FO_FONT_GUTTER, 'M');
 }
 void fo_horizontal_line(FoCanvas c, double x0, double x1, double y, uint32_t hex, double a) { fo_fill_rect(c, fo_rect(x0, y, x1 - x0, 1), hex, a); }
 void fo_vertical_line(FoCanvas c, double x, double y0, double y1, uint32_t hex, double a) { fo_fill_rect(c, fo_rect(x, y0, 1, y1 - y0), hex, a); }
-static CTLineRef mk_line(int font, const char *s) {
-    CFStringRef str = CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8);
-    if (!str) str = CFStringCreateWithCString(NULL, s, kCFStringEncodingISOLatin1);
-    if (!str) return NULL;
-    const void *keys[] = { kCTFontAttributeName, kCTForegroundColorFromContextAttributeName };
-    const void *vals[] = { FONTS[font], kCFBooleanTrue };
-    CFDictionaryRef at = CFDictionaryCreate(NULL, keys, vals, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CFAttributedStringRef as = CFAttributedStringCreate(NULL, str, at);
-    CTLineRef line = CTLineCreateWithAttributedString(as);
-    CFRelease(as);
-    CFRelease(at);
-    CFRelease(str);
-    return line;
+static double run(FoCanvas c, int font, const char *s, size_t n, double x, double base, uint32_t col, double a, double stop_at, size_t *stop) {
+    const Font *F = &FONTS[font];
+    const unsigned char *u = (const unsigned char *)s;
+    const FoGState *st = c ? &c->st[c->sp] : NULL;
+    double pen = 0, px = F->size * (st ? (fabs(st->m.sx) + fabs(st->m.sy)) / 2 : 1);
+    int prev = 0;
+    if (stop) *stop = n;
+    for (size_t i = 0; F->f && i < n && u[i];) {
+        uint32_t cp;
+        int len = fo_utf8_decode(u + i, (int)(n - i), &cp);
+        Gl q = glyph(F->f, cp);
+        double adv = fo_face_advance(q.f, q.g) * F->size + (prev && q.f == F->f ? fo_face_kern(F->f, prev, q.g) * F->size : 0);
+        if (stop && pen + adv > stop_at) { *stop = i; return pen; }
+        if (c) fo_face_draw(c, q.f, q.g, px, (x + pen + adv - fo_face_advance(q.f, q.g) * F->size) * st->m.sx + st->m.tx, base * st->m.sy + st->m.ty, col, a);
+        pen += adv;
+        prev = q.f == F->f ? q.g : 0;
+        i += (size_t)len;
+    }
+    return pen;
 }
-double fo_text_width(int font, const char *s) {
-    CTLineRef l = mk_line(font, s);
-    if (!l) return 0;
-    double w = CTLineGetTypographicBounds(l, NULL, NULL, NULL);
-    CFRelease(l);
-    return w;
+double fo_text_width(int font, const char *s) { return s ? run(NULL, font, s, strlen(s), 0, 0, 0, 0, 0, NULL) : 0; }
+static int u16len(const char *s) {
+    int k = 0;
+    for (const unsigned char *u = (const unsigned char *)s; *u; u++) k += (*u & 0xC0) != 0x80 ? ((*u >> 3) == 30 ? 2 : 1) : 0;
+    return k;
+}
+static double offset16(int font, const char *s, int k16) {
+    const unsigned char *u = (const unsigned char *)s;
+    size_t i = 0, n = strlen(s);
+    for (int k = 0; i < n && k < k16;) { uint32_t cp; int len = fo_utf8_decode(u + i, (int)(n - i), &cp); k += cp >= 0x10000 ? 2 : 1; i += (size_t)len; }
+    return run(NULL, font, s, i, 0, 0, 0, 0, 0, NULL);
+}
+static int index16(int font, const char *s, double px) {
+    const unsigned char *u = (const unsigned char *)s;
+    size_t n = strlen(s);
+    int k = 0;
+    double pos = 0;
+    for (size_t i = 0; i < n;) {
+        uint32_t cp;
+        int len = fo_utf8_decode(u + i, (int)(n - i), &cp);
+        double adv = run(NULL, font, s + i, (size_t)len, 0, 0, 0, 0, 0, NULL);
+        if (px < pos + adv / 2) return k;
+        pos += adv;
+        k += cp >= 0x10000 ? 2 : 1;
+        i += (size_t)len;
+    }
+    return k;
 }
 double TT_NAT = 0;
 static int NO_TRUNC, TBN;
@@ -122,7 +178,7 @@ void fo_cut_text_keep(const int *redo) {
 static void xrec(FoCanvas c, int font, const char *s, double x, double base, double w, int n16) {
     if (NO_XREC || NO_TRUNC || !c || NXR >= (int)FO_COUNT_OF(XR) || !s || !*s || w < 1) return;
     FoRect cb = fo_clip_bounds(c);
-    double asc = CTFontGetAscent(FONTS[font]), dsc = CTFontGetDescent(FONTS[font]);
+    double asc = fo_font_ascent(font), dsc = descent(font);
     FoRect r = fo_rect(x, base - asc, w, asc + dsc);
     size_t n = strlen(s);
     if (inter(r, cb).w < 0 || (size_t)XBN + n + 1 > sizeof(XBUF)) return;
@@ -147,10 +203,7 @@ static int xgroup(const XRun *u) {
 static int xpos(const XRun *u, double px, double py) {
     if (py < u->r.y || (py <= u->r.y + u->r.h && px <= u->r.x)) return 0;
     if (py > u->r.y + u->r.h || px >= u->r.x + u->r.w) return u->n16;
-    CTLineRef l = mk_line(u->font, XBUF + u->off);
-    CFIndex i = l ? CTLineGetStringIndexForPosition(l, CGPointMake(px - u->r.x, 0)) : 0;
-    if (l) CFRelease(l);
-    return (int)FO_CLAMP(i, 0, u->n16);
+    return FO_CLAMP(index16(u->font, XBUF + u->off, px - u->r.x), 0, u->n16);
 }
 static void xspan(const XRun *u, int *a, int *b) {
     int s = xpos(u, XS.ax, XS.ay), e = xpos(u, XS.bx, XS.by);
@@ -223,11 +276,8 @@ void fo_selection_draw(FoCanvas c) {
         if (!xgroup(u)) continue;
         xspan(u, &a, &b);
         if (a >= b) continue;
-        CTLineRef l = mk_line(u->font, XBUF + u->off);
-        if (!l) continue;
         FoRect v = xvis(u);
-        double x0 = FO_MAX(v.x, u->r.x + CTLineGetOffsetForStringIndex(l, a, NULL)), x1 = FO_MIN(v.x + v.w, u->r.x + CTLineGetOffsetForStringIndex(l, b, NULL));
-        CFRelease(l);
+        double x0 = FO_MAX(v.x, u->r.x + offset16(u->font, XBUF + u->off, a)), x1 = FO_MIN(v.x + v.w, u->r.x + offset16(u->font, XBUF + u->off, b));
         if (x1 > x0) fo_fill_rect(c, fo_rect(x0, v.y, x1 - x0, v.h), 0x2f6fe0, 0.28);
     }
 }
@@ -237,27 +287,20 @@ int fo_selection_find(const char *s, FoRect *r) {
 }
 const char *fo_cut_text_full(int i) { return i >= 0 && i < FO_STATE.ntrunc ? TBUF + FO_STATE.trunc[i].off : ""; }
 double fo_draw_text_cut(FoCanvas c, int font, const char *s, double x, double base, double maxw, uint32_t col, double a) {
-    CTLineRef l = mk_line(font, s);
     TT_NAT = 0;
-    if (!l) return 0;
-    double w = CTLineGetTypographicBounds(l, NULL, NULL, NULL);
-    int n16 = (int)CTLineGetStringRange(l).length;
+    if (!s) return 0;
+    size_t n = strlen(s), fit;
+    double w = run(NULL, font, s, n, 0, 0, 0, 0, 0, NULL);
     TT_NAT = w;
     if (maxw > 0 && w > maxw) {
         if (a > 0.5) trunc_note(c, x, base, maxw, s);
-        CTLineRef ell = mk_line(font, "…");
-        CTLineRef t = maxw > 12 ? CTLineCreateTruncatedLine(l, maxw, kCTLineTruncationEnd, ell) : NULL;
-        CFRelease(ell);
-        CFRelease(l);
-        if (!t) return 0;
-        l = t;
+        if (maxw <= 12) return 0;
+        double ew = fo_text_width(font, "…"), pw = run(NULL, font, s, n, 0, 0, 0, 0, maxw - ew, &fit);
+        run(c, font, s, fit, x, base, col, a, 0, NULL);
+        run(c, font, "…", strlen("…"), x + pw, base, col, a, 0, NULL);
         w = maxw;
-    }
-    fo_fill_color(c, col, a);
-    CGContextSetTextPosition(fo_cg(c), x, base);
-    CTLineDraw(l, fo_cg(c));
-    CFRelease(l);
-    xrec(c, font, s, x, base, w, n16);
+    } else run(c, font, s, n, x, base, col, a, 0, NULL);
+    xrec(c, font, s, x, base, w, u16len(s));
     return w;
 }
 double fo_draw_text(FoCanvas c, int font, const char *s, double x, double base, uint32_t col, double a) {
@@ -270,44 +313,6 @@ double fo_draw_text_embossed(FoCanvas c, int font, const char *s, double x, doub
     NO_XREC = 0;
     return fo_draw_text_cut(c, font, s, x, base, maxw, col, 1);
 }
-static UniChar U[FO_MAX_GLYPHS];
-static CGGlyph GL[FO_MAX_GLYPHS];
-static CGPoint P[FO_MAX_GLYPHS];
-static uint8_t K[FO_MAX_GLYPHS];
-typedef struct { uint32_t cp; CTFontRef base, f; CGGlyph g; } FoFontFallback;
-static FoFontFallback FB[512];
-static void draw_fallback(FoCanvas c, CTFontRef base, const UniChar *u, int len, CGPoint p) {
-    uint32_t cp = len == 2 ? 0x10000 + (((uint32_t)u[0] - 0xD800) << 10) + ((uint32_t)u[1] - 0xDC00) : u[0];
-    FoFontFallback *e = &FB[cp & 511];
-    if (e->cp != cp || e->base != base || !e->f) {
-        if (e->f) CFRelease(e->f);
-        CFStringRef s = CFStringCreateWithCharacters(NULL, u, len);
-        e->f = CTFontCreateForString(base, s, CFRangeMake(0, len));
-        CFRelease(s);
-        CGGlyph g[2] = { 0, 0 };
-        CTFontGetGlyphsForCharacters(e->f, u, g, len);
-        e->g = g[0];
-        e->cp = cp;
-        e->base = base;
-    }
-    if (e->g) CTFontDrawGlyphs(e->f, &e->g, &p, 1, fo_cg(c));
-}
-static int utf8_dec(const unsigned char *s, int n, uint32_t *cp) {
-    unsigned c = s[0];
-    if (c < 0x80) { *cp = c; return 1; }
-    if ((c >> 5) == 6 && n >= 2 && (s[1] & 0xC0) == 0x80) {
-        *cp = ((c & 0x1F) << 6) | (s[1] & 0x3F);
-        if (*cp >= 0x80) return 2;
-    } else if ((c >> 4) == 14 && n >= 3 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
-        *cp = ((c & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F);
-        if (*cp >= 0x800 && !(*cp >= 0xD800 && *cp <= 0xDFFF)) return 3;
-    } else if ((c >> 3) == 30 && n >= 4 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) {
-        *cp = ((c & 0x07) << 18) | ((s[1] & 0x3F) << 12) | ((s[2] & 0x3F) << 6) | (s[3] & 0x3F);
-        if (*cp >= 0x10000 && *cp <= 0x10FFFF) return 4;
-    }
-    *cp = 0xFFFD;
-    return 1;
-}
 void fo_draw_mono(FoCanvas c, int font, double x0, double base, const char *s, int n,
                       const uint8_t *cls, uint32_t solid, int64_t col0, int64_t ncols, double cw) {
     fo_draw_mono_gaps(c, font, x0, base, s, n, cls, solid, col0, ncols, cw, NULL, NULL, 0);
@@ -315,60 +320,27 @@ void fo_draw_mono(FoCanvas c, int font, double x0, double base, const char *s, i
 void fo_draw_mono_gaps(FoCanvas c, int font, double x0, double base, const char *s, int n, const uint8_t *cls, uint32_t solid,
                    int64_t col0, int64_t ncols, double cw, const int *gb, const int *gw, int ng) {
     const unsigned char *u = (const unsigned char *)s;
-    int k = 0, gi = 0;
+    const Font *F = &FONTS[font];
+    const FoGState *st = &c->st[c->sp];
+    int gi = 0;
     int64_t col = 0, sh = 0;
-    for (int i = 0; i < n;) {
+    double px = F->size * (fabs(st->m.sx) + fabs(st->m.sy)) / 2, y = base * st->m.sy + st->m.ty;
+    for (int i = 0; F->f && i < n;) {
         while (gi < ng && gb[gi] <= i) sh += gw[gi++];
         unsigned char b = u[i];
         if (b == '\t') { col = (col / FO_TAB_WIDTH + 1) * FO_TAB_WIDTH; i++; continue; }
         if ((b & 0xC0) == 0x80 || b == '\r') { i++; continue; }
         if (col + sh >= col0 + ncols) break;
         uint32_t cp;
-        int len = utf8_dec(u + i, n - i, &cp);
-        if (col + sh >= col0 && k < FO_MAX_GLYPHS - 2 && cp != ' ') {
+        int len = fo_utf8_decode(u + i, n - i, &cp);
+        if (col + sh >= col0 && cp != ' ') {
             if (cp < 0x20) cp = 0x2400 + cp;
             else if (cp == 0x7f) cp = 0x2421;
-            double px = x0 + (double)(col + sh - col0) * cw;
-            uint8_t t = cls ? cls[i] : 0;
-            if (cp >= 0x10000) {
-                uint32_t v = cp - 0x10000;
-                U[k] = (UniChar)(0xD800 + (v >> 10));
-                U[k + 1] = (UniChar)(0xDC00 + (v & 0x3FF));
-                P[k] = P[k + 1] = CGPointMake(px, -base);
-                K[k] = K[k + 1] = t;
-                k += 2;
-            } else {
-                U[k] = (UniChar)cp;
-                P[k] = CGPointMake(px, -base);
-                K[k] = t;
-                k++;
-            }
+            Gl q = glyph(F->f, cp);
+            fo_face_draw(c, q.f, q.g, px, (x0 + (double)(col + sh - col0) * cw) * st->m.sx + st->m.tx, y, cls ? PAL[cls[i]] : solid, 1);
         }
         col++;
         i += len;
-    }
-    if (!k) return;
-    CTFontRef f = FONTS[font];
-    CGContextSetTextPosition(fo_cg(c), 0, 0);
-    CTFontGetGlyphsForCharacters(f, U, GL, k);
-    int i = 0;
-    while (i < k) {
-        int j = i;
-        uint8_t t = K[i];
-        while (j < k && K[j] == t) j++;
-        fo_fill_color(c, cls ? PAL[t] : solid, 1);
-        int a = i;
-        for (int q = i; q <= j; q++) {
-            if (q == j || GL[q] == 0) {
-                if (q > a) CTFontDrawGlyphs(f, GL + a, P + a, (size_t)(q - a), fo_cg(c));
-                if (q < j && !(U[q] >= 0xDC00 && U[q] <= 0xDFFF)) {
-                    int l2 = (U[q] >= 0xD800 && U[q] <= 0xDBFF && q + 1 < k) ? 2 : 1;
-                    draw_fallback(c, f, U + q, l2, P[q]);
-                }
-                a = q + 1;
-            }
-        }
-        i = j;
     }
 }
 void fo_click_zone(FoRect r, int id, int arg, int enabled) {

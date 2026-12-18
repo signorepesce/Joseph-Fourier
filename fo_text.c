@@ -1,4 +1,5 @@
-#include "fo_cg.h"
+#include "fo_core.h"
+#include "fo_font.h"
 static struct { char *const *owner; size_t off, len; } CODES[64];
 static int NCODES;
 void fo_frame_begin(void) { NCODES = 0; }
@@ -13,37 +14,41 @@ int fo_markdown_code(int i, const char **s, size_t *n) {
 }
 size_t fo_line_starts[FO_MAX_LINES], fo_line_ends[FO_MAX_LINES];
 static int NL;
-static int u16len(unsigned char b) { return b >= 0xF0 ? 2 : 1; }
-static int u8len(unsigned char b) { return b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4; }
+static void line_out(size_t a, size_t b) {
+    if (NL >= FO_MAX_LINES) return;
+    fo_line_starts[NL] = a;
+    fo_line_ends[NL] = b;
+    NL++;
+}
+static size_t wrap_para(int font, const char *s, size_t p, size_t e, double w) {
+    const unsigned char *u = (const unsigned char *)s;
+    double pos = 0;
+    size_t i = p, brk = p;
+    while (i < e) {
+        uint32_t cp;
+        int len = fo_utf8_decode(u + i, (int)(e - i), &cp);
+        double adv = fo_glyph_advance(font, cp);
+        if (pos + adv > w && i > p) {
+            if (cp == ' ') { while (i < e && s[i] == ' ') i++; return i; }
+            return brk > p ? brk : i;
+        }
+        pos += adv;
+        i += (size_t)len;
+        if (cp == ' ' || cp == '-') brk = i;
+    }
+    return e;
+}
 int fo_wrap(int font, const char *s, size_t n, double w) {
     NL = 0;
-    size_t p = 0;
-    while (p <= n && NL < FO_MAX_LINES) {
+    w = FO_MAX(w, 20.0);
+    for (size_t p = 0; p <= n && NL < FO_MAX_LINES;) {
         size_t e = p;
         while (e < n && s[e] != '\n') e++;
-        if (e == p) { fo_line_starts[NL] = fo_line_ends[NL] = p; NL++; }
-        else {
-            CFStringRef str = CFStringCreateWithBytes(NULL, (const UInt8 *)s + p, (CFIndex)(e - p), kCFStringEncodingUTF8, false);
-            if (!str) { fo_line_starts[NL] = p; fo_line_ends[NL] = e; NL++; }
-            else {
-                CFStringRef k[] = { kCTFontAttributeName };
-                CFTypeRef v[] = { fo_font(font) };
-                CFDictionaryRef at = CFDictionaryCreate(NULL, (const void **)k, (const void **)v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-                CFAttributedStringRef as = CFAttributedStringCreate(NULL, str, at);
-                CTTypesetterRef ts = CTTypesetterCreateWithAttributedString(as);
-                CFIndex len = CFStringGetLength(str), i16 = 0;
-                size_t b = p;
-                while (i16 < len && NL < FO_MAX_LINES) {
-                    CFIndex k16 = CTTypesetterSuggestLineBreak(ts, i16, FO_MAX(w, 20.0));
-                    if (k16 <= 0) k16 = 1;
-                    size_t be = b;
-                    for (CFIndex u = 0; u < k16 && be < e; u += u16len((unsigned char)s[be]), be += (size_t)u8len((unsigned char)s[be])) {}
-                    fo_line_starts[NL] = b; fo_line_ends[NL] = be; NL++;
-                    b = be;
-                    i16 += k16;
-                }
-                CFRelease(ts); CFRelease(as); CFRelease(at); CFRelease(str);
-            }
+        if (e == p) line_out(p, p);
+        for (size_t b = p; b < e && NL < FO_MAX_LINES;) {
+            size_t be = wrap_para(font, s, b, e, w);
+            line_out(b, be);
+            b = be;
         }
         if (e >= n) break;
         p = e + 1;

@@ -39,6 +39,7 @@ Every framework command, one line each.
 
 - `FoCanvas c` — where everything is drawn. The window hands one to `fo_app_draw` every frame.
 - `fo_canvas_new(w, h, scale)`, `fo_canvas_free(c)` — an off-screen canvas, w × h points at scale pixels per point.
+- `fo_canvas_resize(c, w, h, scale)` — the same canvas if the size is unchanged (its pixels kept), else a new one. The window keeps one this way.
 - `fo_canvas_pixels(c, &stride, &pw, &ph)` — its RGBA pixels. `fo_canvas_image(c)` — a copy as an image.
 - `fo_save(c)`, `fo_restore(c)` — keep and bring back colours, clip, shadow and moves.
 - `fo_clip(c, r)`, `fo_clip_path(c)`, `fo_clip_bounds(c)` — draw only inside r or the path. The area left.
