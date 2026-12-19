@@ -10,16 +10,24 @@ static const uint32_t PAL[FO_TOKEN_COUNT] = {
     [FO_TOKEN_CONST] = 0x643820,
 };
 #if defined(_WIN32)
-static const char *const SRC[5][2] = { { "C:/Windows/Fonts/segoeui.ttf", "" }, { "C:/Windows/Fonts/segoeuib.ttf", "" }, { "C:/Windows/Fonts/consola.ttf", "" }, { "C:/Windows/Fonts/consolab.ttf", "" }, { "C:/Windows/Fonts/consolai.ttf", "" } };
+static const char *const DIRS[] = { "C:/Windows/Fonts/" };
+static const char *const SRC[5][2] = { { "segoeui.ttf", "" }, { "segoeuib.ttf", "" }, { "consola.ttf", "" }, { "consolab.ttf", "" }, { "consolai.ttf", "" } };
 #elif defined(__APPLE__)
-static const char *const SRC[5][2] = { { "/System/Library/Fonts/HelveticaNeue.ttc", "HelveticaNeue" }, { "/System/Library/Fonts/HelveticaNeue.ttc", "HelveticaNeue-Bold" }, { "/System/Library/Fonts/Menlo.ttc", "Menlo-Regular" }, { "/System/Library/Fonts/Menlo.ttc", "Menlo-Bold" }, { "/System/Library/Fonts/Menlo.ttc", "Menlo-Italic" } };
+static const char *const DIRS[] = { "/System/Library/Fonts/" };
+static const char *const SRC[5][2] = { { "HelveticaNeue.ttc", "HelveticaNeue" }, { "HelveticaNeue.ttc", "HelveticaNeue-Bold" }, { "Menlo.ttc", "Menlo-Regular" }, { "Menlo.ttc", "Menlo-Bold" }, { "Menlo.ttc", "Menlo-Italic" } };
 #else
-static const char *const SRC[5][2] = { { "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf", "" } };
+static const char *const DIRS[] = { "/usr/share/fonts/truetype/dejavu/", "/usr/share/fonts/dejavu-sans-fonts/", "/usr/share/fonts/dejavu-sans-mono-fonts/", "/usr/share/fonts/TTF/", "/usr/share/fonts/dejavu/", "/usr/local/share/fonts/" };
+static const char *const SRC[5][2] = { { "DejaVuSans.ttf", "" }, { "DejaVuSans-Bold.ttf", "" }, { "DejaVuSansMono.ttf", "" }, { "DejaVuSansMono-Bold.ttf", "" }, { "DejaVuSansMono-Oblique.ttf", "" } };
 #endif
 static const FoFace *face(int k) {
     static const FoFace *F[5];
     static int tried[5];
-    if (!tried[k]) { tried[k] = 1; F[k] = fo_face_open(SRC[k][0], SRC[k][1]); }
+    char path[512];
+    for (size_t d = 0; !tried[k] && d < FO_COUNT_OF(DIRS) && !F[k]; d++) {
+        snprintf(path, sizeof(path), "%s%s", DIRS[d], SRC[k][0]);
+        F[k] = fo_face_open(path, SRC[k][1]);
+    }
+    tried[k] = 1;
     for (int i = 0; !F[k] && i < 5; i++) if (i != k && tried[i] && F[i]) return F[i];
     return F[k];
 }
