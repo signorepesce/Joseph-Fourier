@@ -210,7 +210,7 @@ static void build_menus(void) {
 @implementation FoAppDelegate
 - (void)applicationWillFinishLaunching:(NSNotification *)n { build_menus(); }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
-    NSRect frame = NSMakeRect(0, 0, 1280, 820);
+    NSRect frame = NSMakeRect(0, 0, FO_APP_SIZE[0], FO_APP_SIZE[1]);
     g_win = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
     g_win.releasedWhenClosed = NO;
     g_win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
@@ -218,7 +218,7 @@ static void build_menus(void) {
     g_win.titleVisibility = NSWindowTitleHidden;
     g_win.styleMask |= NSWindowStyleMaskFullSizeContentView;
     g_win.backgroundColor = [NSColor colorWithSRGBRed:0xeb / 255.0 green:0xeb / 255.0 blue:0xeb / 255.0 alpha:1];
-    g_win.minSize = NSMakeSize(720, 460);
+    g_win.minSize = NSMakeSize(FO_MIN(720, FO_APP_SIZE[0]), FO_MIN(460, FO_APP_SIZE[1]));
     g_win.title = @APP_NAME;
     g_win.delegate = self;
     g_win.tabbingMode = NSWindowTabbingModeDisallowed;

@@ -7,6 +7,7 @@ enum { FO_CURSOR_ARROW, FO_CURSOR_TEXT, FO_CURSOR_RESIZE, FO_CURSOR_HAND = 4 };
 typedef struct { const char *menu, *title; int tag; const char *key; int mods; } FoMenuItem;
 extern const FoMenuItem FO_APP_MENUS[];
 extern const int FO_APP_MENU_COUNT;
+extern const double FO_APP_SIZE[2];
 int fo_app_headless(int argc, char **argv);
 void fo_app_init(void);
 void fo_app_draw(FoCanvas c, double w, double h);

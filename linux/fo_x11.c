@@ -481,6 +481,8 @@ int main(int argc, char **argv) {
     if (getenv("GDK_SCALE")) SCALE = FO_CLAMP(atof(getenv("GDK_SCALE")), 1.0, 4.0);
     if (pipe(WAKE) == 0) fcntl(WAKE[0], F_SETFL, O_NONBLOCK);
     keymap();
+    W = (int)FO_APP_SIZE[0];
+    H = (int)FO_APP_SIZE[1];
     make_window();
     fo_app_init();
     loop();

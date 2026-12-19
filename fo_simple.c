@@ -7,6 +7,7 @@ static FoState STATE;
 FO_WEAK FoState *const fo_state = &STATE;
 FO_WEAK const FoMenuItem FO_APP_MENUS[1] = { { 0 } };
 FO_WEAK const int FO_APP_MENU_COUNT = 0;
+FO_WEAK const double FO_APP_SIZE[2] = { 1280, 820 };
 static FoCanvas CTX;
 static struct { double x, y, px, py, rx, ry; int down, released, clicked, n; } IN;
 FO_WEAK void fo_on_start(void) {}
@@ -68,6 +69,21 @@ int fo_toggle(FoRect r, const char *label, int *on) {
     if (clicked) *on = !*on;
     fo_pill(CTX, r.x, r.y, label, *on, FO_HK, n, r.w);
     return clicked;
+}
+int fo_slider(FoRect r, double *v) {
+    int n;
+    press(r, &n);
+    double old = *v, y = r.y + r.h / 2;
+    if (fo_rect_contains(r, IN.px, IN.py) && (IN.down || IN.released)) *v = FO_CLAMP(((IN.down ? IN.x : IN.rx) - r.x) / r.w, 0.0, 1.0);
+    fo_fill_rect(CTX, fo_rect(r.x, y - 2, r.w, 4), 0xc9ced6, 1);
+    fo_fill_rect(CTX, fo_rect(r.x, y - 2, r.w * *v, 4), 0x3b74dc, 1);
+    fo_fill_color(CTX, 0xffffff, 1);
+    fo_stroke_color(CTX, 0x9aa3b0, 1);
+    fo_line_width(CTX, 1);
+    fo_add_ellipse(CTX, fo_rect(r.x + r.w * *v - 8, y - 8, 16, 16));
+    fo_fill_stroke_path(CTX);
+    fo_click_zone(r, FO_HK, n, 1);
+    return *v != old;
 }
 static int arrow(FoRect r, const char *glyph) {
     int n, clicked = press(r, &n);

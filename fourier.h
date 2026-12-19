@@ -10,6 +10,7 @@ void fo_text(double x, double y, int style, const char *fmt, ...) __attribute__(
 void fo_fill(FoRect r, unsigned color);
 int fo_button(FoRect r, const char *label);
 int fo_toggle(FoRect r, const char *label, int *on);
+int fo_slider(FoRect r, double *v);
 int fo_arrow_left(FoRect r);
 int fo_arrow_right(FoRect r);
 int fo_arrow_up(FoRect r);

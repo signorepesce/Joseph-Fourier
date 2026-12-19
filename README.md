@@ -10,6 +10,7 @@ Every framework command, one line each.
 - `fo_fill(r, 0xRRGGBB)` — fills a rectangle.
 - `fo_button(r, label)` — a button. Returns 1 on the frame it is clicked.
 - `fo_toggle(r, label, &on)` — a pill that flips `on`. Returns 1 when clicked.
+- `fo_slider(r, &v)` — a slider, v from 0 to 1. Returns 1 when it moves.
 - `fo_arrow_left(r)`, `fo_arrow_right(r)`, `fo_arrow_up(r)`, `fo_arrow_down(r)` — blue arrows. Each returns 1 when clicked.
 - `fo_width()`, `fo_height()` — the window's size.
 - `fo_canvas()` — this frame's drawing context.
@@ -31,6 +32,7 @@ Every framework command, one line each.
 - `fo_app_can_quit()` — 1 if the app may quit now.
 - `fo_app_wakeup()` — on the main thread, after `fo_wakeup_from_thread()`.
 - `fo_app_file_dropped(path)` — a file was dropped on the window.
+- `FO_APP_SIZE[2]` — the window's first width and height. 1280 × 820 if the app does not set it.
 - `fo_app_headless(argc, argv)` — 0 or more runs without a window and exits with that code. -1 opens the window.
 - `fo_wakeup_from_thread()` — from any thread: calls `fo_app_wakeup` on the main thread.
 - `fo_gpu_memory()` — how much memory the GPU may use.
