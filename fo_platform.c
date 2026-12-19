@@ -29,3 +29,4 @@ void fo_open_file(const char *path) { if (PH->open_path) PH->open_path(PW, path)
 int fo_clipboard_image(const char *png_out) { return PH->clipboard_image ? PH->clipboard_image(PW, png_out) : 0; }
 void fo_clipboard_set_image(const char *path) { if (PH->clipboard_set_image) PH->clipboard_set_image(PW, path); }
 void fo_window_close(void) { if (PH->window_close) PH->window_close(PW); }
+int fo_popup_show(double x, double y, FoPopupView *v) { return PH && PH->popup ? PH->popup(PW, x, y, v) : 0; }

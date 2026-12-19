@@ -207,6 +207,16 @@ void fo_reader_split(int i);
 int fo_reader_focus_at(double x, double y);
 int fo_reader_menu(int i, double x, double y);
 void fo_reader_draw(FoCanvas c, FoRect r, FoDocumentText doc, FoPageDraw page);
+enum { FO_POPUP_MOVE = 1, FO_POPUP_DOWN, FO_POPUP_UP, FO_POPUP_TEXT, FO_POPUP_COMMAND };
+typedef struct FoPopupView FoPopupView;
+struct FoPopupView {
+    double w, h;
+    const uint8_t *(*frame)(FoPopupView *v, double scale, int *pw, int *ph, size_t *stride);
+    int (*event)(FoPopupView *v, int type, double x, double y, const char *text);
+    void (*paint)(FoPopupView *v);
+    void *ctx;
+    FoCanvas canvas;
+};
 typedef struct {
     void (*redraw)(void *w);
     void (*redraw_rect)(void *w, double x, double y, double ww, double h);
@@ -228,6 +238,7 @@ typedef struct {
     int (*clipboard_image)(void *w, const char *png_out);
     void (*clipboard_set_image)(void *w, const char *path);
     void (*window_close)(void *w);
+    int (*popup)(void *w, double x, double y, FoPopupView *v);
 } FoPlatform;
 void fo_platform_bind(const FoPlatform *h, void *w);
 void fo_redraw(void);
@@ -251,3 +262,7 @@ void fo_open_file(const char *path);
 int fo_clipboard_image(const char *png_out);
 void fo_clipboard_set_image(const char *path);
 void fo_window_close(void);
+int fo_popup_show(double x, double y, FoPopupView *v);
+int fo_menu_run(const char *const *items, int n, double x, double y, unsigned char *toggled);
+int fo_dialog_run(const char *msg, const char *info, const char *b1, const char *b2, const char *b3, char *field, size_t cap);
+char *fo_path_dialog(const char *msg, const char *name);

@@ -171,10 +171,7 @@ static void make_window(void) {
     put32(m + 4, WIN);
     req(m, 8, NULL, 0);
 }
-static void present_to(uint32_t win, FoCanvas cv) {
-    int pw, ph;
-    size_t stride;
-    uint8_t *px = fo_canvas_pixels(cv, &stride, &pw, &ph);
+static void put_pixels(uint32_t win, const uint8_t *px, int pw, int ph, size_t stride) {
     int rows = FO_MAX(1, (int)((MAXREQ * 4 - 28) / ((size_t)pw * 4)));
     uint8_t *buf = fo_malloc((size_t)pw * 4 * (size_t)rows);
     for (int y = 0; y < ph; y += rows) {
@@ -199,7 +196,10 @@ static void draw(void) {
     if (!CV) return;
     DIRTY = 0;
     fo_app_draw(CV, W / SCALE, H / SCALE);
-    present_to(WIN, CV);
+    int pw, ph;
+    size_t stride;
+    const uint8_t *px = fo_canvas_pixels(CV, &stride, &pw, &ph);
+    put_pixels(WIN, px, pw, ph, stride);
 }
 static uint32_t keysym(int kc, int shift) {
     if (!KS || kc < MINKC || kc > MAXKC) return 0;
@@ -232,15 +232,9 @@ static uint32_t compose(int dead, uint32_t u) {
     for (size_t i = 0; i < FO_COUNT_OF(T); i++) if (T[i][0] == u && T[i][dead]) return T[i][dead];
     return u;
 }
-static FoCanvas PC;
 static double POPT;
-static int CUR = -1;
-static int utf8_put(char *s, uint32_t u) {
-    if (u < 0x80) { s[0] = (char)u; return 1; }
-    if (u < 0x800) { s[0] = (char)(0xc0 | u >> 6); s[1] = (char)(0x80 | (u & 63)); return 2; }
-    s[0] = (char)(0xe0 | u >> 12); s[1] = (char)(0x80 | ((u >> 6) & 63)); s[2] = (char)(0x80 | (u & 63));
-    return 3;
-}
+static int CUR = -1, POPDONE;
+static FoPopupView *POPV;
 static void set_cursor(int k) {
     static const uint16_t GLYPH[5] = { 68, 152, 108, 68, 60 };
     static int made[5], font;
@@ -286,7 +280,6 @@ static void pop_open(double x, double y, double w, double h) {
     put32(g + 4, POP); put16(g + 8, 0x4c); g[10] = 1; g[11] = 1;
     req(g, 24, NULL, 0);
     free(reply());
-    PC = fo_canvas_resize(PC, w, h, SCALE);
     POPT = fo_now_ms();
 }
 static void pop_close(void) {
@@ -295,188 +288,6 @@ static void pop_close(void) {
     put32(d + 4, POP);
     req(d, 8, NULL, 0);
     DIRTY = 1;
-}
-static void pop_run(int (*on)(const uint8_t *e, void *ctx), void (*paint)(void *ctx), void *ctx) {
-    paint(ctx);
-    present_to(POP, PC);
-    for (int done = 0; !done && !QUIT;) {
-        uint8_t e[32];
-        if (!rd(e, 32)) return;
-        int t = e[0] & 0x7f;
-        if (t == 12 && get32(e + 4) == POP) { paint(ctx); present_to(POP, PC); }
-        else if (t >= 2 && t <= 6) { done = on(e, ctx); if (!done) { paint(ctx); present_to(POP, PC); } }
-        else if (t > 1 && NQ < (int)FO_COUNT_OF(QUEUE)) memcpy(QUEUE[NQ++], e, 32);
-    }
-}
-enum { MI_ACT, MI_OFF, MI_SEP, MI_OPT, MI_HEAD };
-typedef struct { const char *s; int idx, kind, on, depth; double y, h; } Mi;
-typedef struct { Mi m[256]; int n, hi, pick; double w; unsigned char *tog; } Menu;
-static double menu_height(const Menu *u) { return u->n ? u->m[u->n - 1].y + u->m[u->n - 1].h + 5 : 10; }
-static void menu_build(Menu *u, const char *const *items, int n) {
-    double y = 5;
-    int depth = 0;
-    u->n = 0; u->w = 120; u->hi = -1; u->pick = -1;
-    for (int i = 0; i < n && u->n < 256; i++) {
-        const char *s = items[i];
-        if (!strcmp(s, "<")) { depth = FO_MAX(0, depth - 1); continue; }
-        Mi *m = &u->m[u->n++];
-        *m = (Mi){ s, i, MI_ACT, 0, depth, y, 22 };
-        if (!strcmp(s, "-")) { m->kind = MI_SEP; m->h = 9; }
-        else if (s[0] == '>') { m->kind = MI_HEAD; m->s = s + 1; depth++; }
-        else if (s[0] == '!') { m->kind = MI_OFF; m->s = s + 1; }
-        else if (s[0] == '~') { m->kind = MI_OPT; m->s = s + 1; if (!strncmp(m->s, "✓ ", strlen("✓ "))) { m->on = 1; m->s += strlen("✓ "); } }
-        if (m->kind != MI_SEP) u->w = FO_MAX(u->w, fo_text_width(m->kind == MI_HEAD ? FO_FONT_UI_BOLD : FO_FONT_UI, m->s) + 44 + 14 * m->depth);
-        y += m->h;
-    }
-}
-static void menu_paint(void *ctx) {
-    const Menu *u = ctx;
-    double h = menu_height(u);
-    fo_fill_rect(PC, fo_rect(0, 0, u->w, h), 0xf6f6f6, 1);
-    fo_stroke_color(PC, 0xb9bec7, 1);
-    fo_line_width(PC, 1);
-    fo_stroke_rect(PC, fo_rect(0.5, 0.5, u->w - 1, h - 1));
-    for (int i = 0; i < u->n; i++) {
-        const Mi *m = &u->m[i];
-        if (m->kind == MI_SEP) { fo_horizontal_line(PC, 8, u->w - 8, m->y + 4, 0xd6d9de, 1); continue; }
-        int lit = i == u->hi && (m->kind == MI_ACT || m->kind == MI_OPT);
-        if (lit) { fo_add_rounded_rect(PC, fo_rect(5, m->y, u->w - 10, m->h), 4); fo_fill_color(PC, 0x3b74dc, 1); fo_fill_path(PC); }
-        uint32_t col = lit ? 0xffffff : m->kind == MI_OFF || m->kind == MI_HEAD ? 0x9aa0aa : 0x1d2330;
-        double x = 24 + 14 * m->depth;
-        if (m->on) fo_draw_text(PC, FO_FONT_UI, "✓", x - 15, m->y + 15, col, 1);
-        fo_draw_text(PC, m->kind == MI_HEAD ? FO_FONT_UI_BOLD : FO_FONT_UI, m->s, x, m->y + 15, col, 1);
-    }
-}
-static int menu_at(const Menu *u, double x, double y) {
-    for (int i = 0; x >= 0 && x < u->w && i < u->n; i++) if (y >= u->m[i].y && y < u->m[i].y + u->m[i].h) return i;
-    return -1;
-}
-static int activate(Menu *u, int i) {
-    if (i < 0) return 0;
-    Mi *m = &u->m[i];
-    if (m->kind == MI_OPT) { m->on = !m->on; if (u->tog) u->tog[m->idx]++; return 0; }
-    if (m->kind != MI_ACT) return 0;
-    u->pick = m->idx;
-    return 1;
-}
-static int menu_on(const uint8_t *e, void *ctx) {
-    Menu *u = ctx;
-    int t = e[0] & 0x7f;
-    double x = (int16_t)get16(e + 24) / SCALE, y = (int16_t)get16(e + 26) / SCALE;
-    if (t == 6) { u->hi = menu_at(u, x, y); return 0; }
-    if (t == 4) return menu_at(u, x, y) < 0;
-    if (t == 5) return fo_now_ms() - POPT > 300 && activate(u, menu_at(u, x, y));
-    if (t != 2) return 0;
-    uint32_t k = keysym(e[1], 0);
-    if (k == 0xff1b) return 1;
-    if (k == 0xff0d || k == 0xff8d) return activate(u, u->hi);
-    int d = k == 0xff54 ? 1 : k == 0xff52 ? -1 : 0, i = u->hi < 0 ? (d > 0 ? -1 : u->n) : u->hi;
-    for (int s = 0; d && s < u->n; s++) {
-        i = (i + d + u->n) % u->n;
-        if (u->m[i].kind == MI_ACT || u->m[i].kind == MI_OPT) { u->hi = i; break; }
-    }
-    return 0;
-}
-static int h_menu(void *w, const char *const *items, int n, double x, double y, unsigned char *toggled) {
-    static Menu u;
-    if (!WIN) return -1;
-    menu_build(&u, items, n);
-    u.tog = toggled;
-    pop_open(x, y, u.w, menu_height(&u));
-    pop_run(menu_on, menu_paint, &u);
-    pop_close();
-    return u.pick;
-}
-typedef struct { const char *msg, *info, *btn[3]; int nb, pick; char *field; size_t cap; double w, h, fy, by, bx[3], bw[3]; } Dlg;
-static void dlg_layout(Dlg *d) {
-    d->w = 420;
-    double y = fo_draw_text_wrapped(NULL, FO_FONT_UI_BOLD, d->msg, 20, 30, d->w - 40, 17, 0);
-    if (d->info && *d->info) y = fo_draw_text_wrapped(NULL, FO_FONT_SMALL, d->info, 20, y + 4, d->w - 40, 15, 0);
-    d->fy = y;
-    if (d->field) y += 36;
-    d->by = y + 6;
-    d->h = d->by + 40;
-    double x = d->w - 20;
-    for (int i = 0; i < d->nb; i++) { d->bw[i] = FO_MAX(80.0, fo_text_width(FO_FONT_UI, d->btn[i]) + 28); x -= d->bw[i]; d->bx[i] = x; x -= 10; }
-}
-static void dlg_paint(void *ctx) {
-    const Dlg *d = ctx;
-    fo_fill_rect(PC, fo_rect(0, 0, d->w, d->h), 0xf2f2f2, 1);
-    fo_stroke_color(PC, 0xb0b5bd, 1);
-    fo_line_width(PC, 1);
-    fo_stroke_rect(PC, fo_rect(0.5, 0.5, d->w - 1, d->h - 1));
-    double y = fo_draw_text_wrapped(PC, FO_FONT_UI_BOLD, d->msg, 20, 30, d->w - 40, 17, 0x1d2330);
-    if (d->info && *d->info) fo_draw_text_wrapped(PC, FO_FONT_SMALL, d->info, 20, y + 4, d->w - 40, 15, 0x4a5262);
-    if (d->field) {
-        FoRect f = fo_rect(20, d->fy + 4, d->w - 40, 24);
-        fo_fill_rect(PC, f, 0xffffff, 1);
-        fo_stroke_rect(PC, fo_rect(f.x + 0.5, f.y + 0.5, f.w - 1, f.h - 1));
-        double tw = fo_draw_text_cut(PC, FO_FONT_UI, d->field, f.x + 6, f.y + 16, f.w - 14, 0x1d2330, 1);
-        fo_vertical_line(PC, f.x + 7 + tw, f.y + 5, f.y + f.h - 5, 0x3b74dc, 1);
-    }
-    for (int i = 0; i < d->nb; i++) {
-        FoRect b = fo_rect(d->bx[i], d->by, d->bw[i], 24);
-        fo_add_rounded_rect(PC, b, 5);
-        fo_fill_color(PC, i == 0 ? 0x3b74dc : 0xffffff, 1);
-        fo_fill_path(PC);
-        fo_add_rounded_rect(PC, fo_rect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1), 5);
-        fo_stroke_color(PC, i == 0 ? 0x2c5fbf : 0xb0b5bd, 1);
-        fo_stroke_path(PC);
-        fo_draw_text(PC, FO_FONT_UI, d->btn[i], b.x + (b.w - fo_text_width(FO_FONT_UI, d->btn[i])) / 2, b.y + 16, i == 0 ? 0xffffff : 0x1d2330, 1);
-    }
-}
-static int dlg_key(Dlg *d, const uint8_t *e) {
-    unsigned st = get16(e + 28);
-    uint32_t k = keysym(e[1], st & 1), u;
-    if (k == 0xff0d || k == 0xff8d) { d->pick = 0; return 1; }
-    if (k == 0xff1b) {
-        d->pick = d->nb - 1;
-        for (int i = 0; i < d->nb; i++) if (!strcmp(d->btn[i], "Cancel")) d->pick = i;
-        return 1;
-    }
-    size_t n = d->field ? strlen(d->field) : 0;
-    if (d->field && k == 0xff08) { while (n && (d->field[n - 1] & 0xC0) == 0x80) n--; if (n) d->field[n - 1] = 0; }
-    else if (d->field && !(st & 4) && (u = to_unicode(k)) >= 0x20 && n + 4 < d->cap) d->field[n + (size_t)utf8_put(d->field + n, u)] = 0;
-    return 0;
-}
-static int dlg_on(const uint8_t *e, void *ctx) {
-    Dlg *d = ctx;
-    int t = e[0] & 0x7f;
-    double x = (int16_t)get16(e + 24) / SCALE, y = (int16_t)get16(e + 26) / SCALE;
-    if (t == 2) return dlg_key(d, e);
-    if (t != 5) return 0;
-    for (int i = 0; i < d->nb; i++) if (x >= d->bx[i] && x < d->bx[i] + d->bw[i] && y >= d->by && y < d->by + 24) { d->pick = i; return 1; }
-    return 0;
-}
-static int dialog(Dlg *d) {
-    if (!WIN) { fprintf(stderr, "%s %s\n", d->msg, d->info ? d->info : ""); return 0; }
-    dlg_layout(d);
-    d->pick = 0;
-    pop_open((W / SCALE - d->w) / 2, (H / SCALE - d->h) / 3, d->w, d->h);
-    pop_run(dlg_on, dlg_paint, d);
-    pop_close();
-    return d->pick;
-}
-static int h_alert(void *w, const char *msg, const char *info, const char *b1, const char *b2, const char *b3) {
-    Dlg d = { msg ? msg : "", info, { b1 ? b1 : "OK", b2, b3 }, b1 && b2 ? (b3 ? 3 : 2) : 1, 0, NULL, 0, 0, 0, 0, 0, { 0 }, { 0 } };
-    return dialog(&d);
-}
-static char *ask(const char *msg, const char *def) {
-    char buf[1024];
-    snprintf(buf, sizeof(buf), "%s", def ? def : "");
-    Dlg d = { msg ? msg : "", NULL, { "OK", "Cancel", NULL }, 2, 0, buf, sizeof(buf), 0, 0, 0, 0, { 0 }, { 0 } };
-    return dialog(&d) == 0 && buf[0] ? fo_strdup(buf) : NULL;
-}
-static char *h_prompt(void *w, const char *msg, const char *def) { return ask(msg, def); }
-static char *h_open_panel(void *w) {
-    char cwd[900] = "", def[1024];
-    snprintf(def, sizeof(def), "%s/", getcwd(cwd, sizeof(cwd)) ? cwd : "");
-    return ask("Open file or folder:", def);
-}
-static char *h_save_panel(void *w, const char *name) {
-    char cwd[900] = "", def[1024];
-    snprintf(def, sizeof(def), "%s/%s", getcwd(cwd, sizeof(cwd)) ? cwd : "", name ? name : "untitled");
-    return ask("Save as:", def);
 }
 static void xdg_open(const char *path) {
     pid_t p = fork();
@@ -509,14 +320,20 @@ static void command(uint32_t k, int m) {
         { 0xff51, "moveLeft:", "moveLeftAndModifySelection:" }, { 0xff53, "moveRight:", "moveRightAndModifySelection:" }, { 0xff52, "moveUp:", "moveUpAndModifySelection:" }, { 0xff54, "moveDown:", "moveDownAndModifySelection:" },
         { 0xff50, "moveToBeginningOfLine:", "moveToBeginningOfLineAndModifySelection:" }, { 0xff57, "moveToEndOfLine:", "moveToEndOfLineAndModifySelection:" },
         { 0xff55, "pageUp:", "pageUpAndModifySelection:" }, { 0xff56, "pageDown:", "pageDownAndModifySelection:" }, { 0xff09, "insertTab:", "insertBacktab:" }, { 0xff1b, "cancelOperation:", "cancelOperation:" } };
-    for (size_t i = 0; i < FO_COUNT_OF(C); i++) if (C[i].k == k) { fo_app_key_command(m & FO_KEY_SHIFT ? C[i].shifted : C[i].sel); return; }
+    for (size_t i = 0; i < FO_COUNT_OF(C); i++) {
+        if (C[i].k != k) continue;
+        const char *sel = m & FO_KEY_SHIFT ? C[i].shifted : C[i].sel;
+        if (POPV) POPDONE = POPV->event(POPV, FO_POPUP_COMMAND, 0, 0, sel);
+        else fo_app_key_command(sel);
+        return;
+    }
 }
 static void key(const uint8_t *e) {
     unsigned st = get16(e + 28);
     int m = mods(st);
     uint32_t k = keysym(e[1], st & 1), u;
     if (k == 0xfe51 || k == 0xfe57) { DEAD = k == 0xfe51 ? 1 : 2; return; }
-    if (shortcut(keysym(e[1], 0), m)) return;
+    if (!POPV && shortcut(keysym(e[1], 0), m)) return;
     if (!(m & FO_KEY_CMD) && (u = to_unicode(k)) != 0) {
         if (DEAD) u = compose(DEAD, u);
         DEAD = 0;
@@ -524,7 +341,8 @@ static void key(const uint8_t *e) {
         if (u < 0x80) s[0] = (char)u;
         else if (u < 0x800) { s[0] = (char)(0xc0 | u >> 6); s[1] = (char)(0x80 | (u & 63)); }
         else { s[0] = (char)(0xe0 | u >> 12); s[1] = (char)(0x80 | ((u >> 6) & 63)); s[2] = (char)(0x80 | (u & 63)); }
-        fo_app_typed(s);
+        if (POPV) POPDONE = POPV->event(POPV, FO_POPUP_TEXT, 0, 0, s);
+        else fo_app_typed(s);
         return;
     }
     command(k, m);
@@ -558,6 +376,43 @@ static void event(const uint8_t *e) {
     else if (t == 34) { free(KS); KS = NULL; keymap(); }
     if (t >= 2 && t <= 6) DIRTY = 1;
 }
+static void pop_present(FoPopupView *v) {
+    int pw, ph;
+    size_t stride;
+    const uint8_t *px = v->frame(v, SCALE, &pw, &ph, &stride);
+    if (px) put_pixels(POP, px, pw, ph, stride);
+}
+static int h_popup(void *w, double x, double y, FoPopupView *v) {
+    if (!WIN) return 0;
+    pop_open(x, y, v->w, v->h);
+    POPV = v;
+    POPDONE = 0;
+    pop_present(v);
+    while (!POPDONE && !QUIT) {
+        uint8_t e[32];
+        if (!rd(e, 32)) break;
+        int t = e[0] & 0x7f;
+        double ex = (int16_t)get16(e + 24) / SCALE, ey = (int16_t)get16(e + 26) / SCALE;
+        if (t == 12 && get32(e + 4) == POP) { pop_present(v); continue; }
+        if (t == 2) key(e);
+        else if ((t == 4 || t == 5) && e[1] <= 3) POPDONE = v->event(v, t == 4 ? FO_POPUP_DOWN : FO_POPUP_UP, ex, ey, NULL);
+        else if (t == 6) POPDONE = v->event(v, FO_POPUP_MOVE, ex, ey, NULL);
+        else if (t > 1 && NQ < (int)FO_COUNT_OF(QUEUE)) memcpy(QUEUE[NQ++], e, 32);
+        if (!POPDONE && t >= 2 && t <= 6) pop_present(v);
+    }
+    POPV = NULL;
+    pop_close();
+    return 1;
+}
+static int h_menu(void *w, const char *const *items, int n, double x, double y, unsigned char *toggled) { return fo_menu_run(items, n, x, y, toggled); }
+static int h_alert(void *w, const char *msg, const char *info, const char *b1, const char *b2, const char *b3) { return fo_dialog_run(msg, info, b1, b2, b3, NULL, 0); }
+static char *h_prompt(void *w, const char *msg, const char *def) {
+    char buf[1024];
+    snprintf(buf, sizeof(buf), "%s", def ? def : "");
+    return fo_dialog_run(msg, NULL, "OK", "Cancel", NULL, buf, sizeof(buf)) == 0 && buf[0] ? fo_strdup(buf) : NULL;
+}
+static char *h_open_panel(void *w) { return fo_path_dialog("Open file or folder:", NULL); }
+static char *h_save_panel(void *w, const char *name) { return fo_path_dialog("Save as:", name ? name : "untitled"); }
 static void h_redraw(void *w) { DIRTY = 1; }
 static void h_redraw_rect(void *w, double x, double y, double ww, double h) { DIRTY = 1; }
 static void h_set_title(void *w, const char *t) { if (WIN) prop(WIN, A_NAME, A_UTF8, 8, t, strlen(t)); }
@@ -604,7 +459,7 @@ static void h_new_window(void *w) {}
 static int h_clipboard_image(void *w, const char *png_out) { return 0; }
 static void h_window_close(void *w) { QUIT = fo_app_can_quit(); }
 static const FoPlatform HOST = { h_redraw, h_redraw_rect, h_set_title, h_clipboard_set, h_clipboard_get, h_open_panel, h_save_panel, h_alert, h_menu,
-                                 h_watch, h_trash, h_reveal, h_resource, h_set_key, h_new_window, h_prompt, h_open_path, h_clipboard_image, h_path, h_window_close };
+                                 h_watch, h_trash, h_reveal, h_resource, h_set_key, h_new_window, h_prompt, h_open_path, h_clipboard_image, h_path, h_window_close, h_popup };
 double fo_gpu_memory(void) { return 0; }
 FoImage fo_image_decode_platform(const char *path, int max_px) { return NULL; }
 void fo_wakeup_from_thread(void) { if (WAKE[1] >= 0 && write(WAKE[1], "w", 1) < 0) return; }

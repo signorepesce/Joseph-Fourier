@@ -118,29 +118,11 @@ static char *h_clipboard_get(void *w, size_t *n) {
     *n = strlen(u);
     return strdup(u);
 }
-static char *h_open_panel(void *w) {
-    NSOpenPanel *p = NSOpenPanel.openPanel;
-    p.canChooseDirectories = YES;
-    return [p runModal] == NSModalResponseOK ? strdup(p.URL.fileSystemRepresentation) : NULL;
-}
-static char *h_save_panel(void *w, const char *name) {
-    NSSavePanel *p = NSSavePanel.savePanel;
-    NSString *nm = @(name);
-    p.nameFieldStringValue = nm ? nm : @"untitled";
-    return [p runModal] == NSModalResponseOK ? strdup(p.URL.fileSystemRepresentation) : NULL;
-}
-static int h_alert(void *w, const char *msg, const char *info, const char *b1, const char *b2, const char *b3) {
-    if (!g_win) return 0;
-    NSAlert *a = [NSAlert new];
-    NSString *ms = @(msg), *is = info ? @(info) : nil;
-    a.messageText = ms ? ms : @"";
-    a.informativeText = is ? is : @"";
-    if (b1) [a addButtonWithTitle:@(b1)];
-    if (b2) [a addButtonWithTitle:@(b2)];
-    if (b3) [a addButtonWithTitle:@(b3)];
-    return (int)([a runModal] - NSAlertFirstButtonReturn);
-}
-static int h_menu(void *w, const char *const *items, int n, double x, double y, unsigned char *toggled) { return g_view ? fo_mac_menu(g_view, items, n, x, y, nil, toggled) : -1; }
+static char *h_open_panel(void *w) { return g_win ? fo_path_dialog("Open file or folder:", NULL) : NULL; }
+static char *h_save_panel(void *w, const char *name) { return g_win ? fo_path_dialog("Save as:", name ? name : "untitled") : NULL; }
+static int h_alert(void *w, const char *msg, const char *info, const char *b1, const char *b2, const char *b3) { return g_win ? fo_dialog_run(msg, info, b1, b2, b3, NULL, 0) : 0; }
+static int h_menu(void *w, const char *const *items, int n, double x, double y, unsigned char *toggled) { return g_view ? fo_menu_run(items, n, x, y, toggled) : -1; }
+static int h_popup(void *w, double x, double y, FoPopupView *v) { return g_view ? fo_mac_popup(g_view, x, y, v) : 0; }
 static void h_watch(void *w, const char *root) {}
 static int h_trash(void *w, const char *path) {
     return [NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:@(path)] resultingItemURL:nil error:nil] ? 0 : -1;
@@ -174,23 +156,14 @@ static void h_clipboard_set_image(void *w, const char *path) {
     [NSPasteboard.generalPasteboard writeObjects:@[ img ]];
 }
 static char *h_prompt(void *w, const char *msg, const char *def) {
-    NSAlert *a = [NSAlert new];
-    NSString *ms = @(msg), *ds = @(def);
-    a.messageText = ms ? ms : @"";
-    NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 320, 24)];
-    f.stringValue = ds ? ds : @"";
-    a.accessoryView = f;
-    [a addButtonWithTitle:@"OK"];
-    [a addButtonWithTitle:@"Cancel"];
-    a.window.initialFirstResponder = f;
-    if ([a runModal] != NSAlertFirstButtonReturn) return NULL;
-    const char *u = f.stringValue.UTF8String;
-    return u ? strdup(u) : NULL;
+    char buf[1024];
+    snprintf(buf, sizeof(buf), "%s", def ? def : "");
+    return g_win && fo_dialog_run(msg, NULL, "OK", "Cancel", NULL, buf, sizeof(buf)) == 0 && buf[0] ? strdup(buf) : NULL;
 }
 static void h_window_close(void *w) { [g_win performClose:nil]; }
 static const FoPlatform HOST = { h_redraw, h_redraw_rect, h_set_title, h_clipboard_set, h_clipboard_get, h_open_panel, h_save_panel, h_alert, h_menu,
                                h_watch, h_trash, h_reveal, h_resource, h_set_key, h_new_window, h_prompt, h_open_path, h_clipboard_image, h_clipboard_set_image,
-                               h_window_close };
+                               h_window_close, h_popup };
 static atomic_int g_wake;
 static void wake_cb(void *ctx) { atomic_store(&g_wake, 0); fo_app_wakeup(); [g_view setNeedsDisplay:YES]; }
 double fo_gpu_memory(void) { id<MTLDevice> d = MTLCreateSystemDefaultDevice(); return d ? (double)d.recommendedMaxWorkingSetSize : 0; }

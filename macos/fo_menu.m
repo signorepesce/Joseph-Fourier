@@ -1,102 +1,110 @@
 #import "fo_menu.h"
-@interface FoMenuPick : NSObject {
-  @public
-    int pick;
-}
-- (void)picked:(NSMenuItem *)it;
+@interface FoPopPanel : NSPanel
 @end
-@implementation FoMenuPick
-- (void)picked:(NSMenuItem *)it { pick = (int)it.tag - 1000; }
+@implementation FoPopPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
 @end
-
-@interface FoOptionView : NSView {
+@interface FoPopView : NSView <NSTextInputClient> {
   @public
-    NSString *title;
-    NSFont *font;
-    unsigned char *toggled;
-    int index, on;
+    FoPopupView *pv;
+    int done;
+    NSString *marked;
 }
 @end
-@implementation FoOptionView
+@implementation FoPopView
 - (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 - (void)drawRect:(NSRect)r {
-    BOOL hi = self.enclosingMenuItem.highlighted;
-    if (hi) {
-        [NSColor.selectedContentBackgroundColor setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 5, 0) xRadius:4 yRadius:4] fill];
-    }
-    NSDictionary *a = @{ NSFontAttributeName: font, NSForegroundColorAttributeName: hi ? NSColor.selectedMenuItemTextColor : NSColor.labelColor };
-    CGFloat y = (self.bounds.size.height - ceil(font.ascender - font.descender)) / 2;
-    if (on) [@"✓" drawAtPoint:NSMakePoint(10, y) withAttributes:a];
-    [title drawAtPoint:NSMakePoint(24, y) withAttributes:a];
+    int pw, ph;
+    size_t stride;
+    const uint8_t *px = pv->frame(pv, self.window.backingScaleFactor, &pw, &ph, &stride);
+    if (!px) return;
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, px, stride * (size_t)ph, NULL);
+    CGImageRef im = CGImageCreate((size_t)pw, (size_t)ph, 8, 32, stride, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast, dp, NULL, false, kCGRenderingIntentDefault);
+    CGContextRef c = NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, 0, self.bounds.size.height);
+    CGContextScaleCTM(c, 1, -1);
+    CGContextDrawImage(c, CGRectMake(0, 0, self.bounds.size.width, self.bounds.size.height), im);
+    CGContextRestoreGState(c);
+    CGImageRelease(im);
+    CGDataProviderRelease(dp);
+    CGColorSpaceRelease(cs);
 }
-- (void)flip {
-    on = !on;
-    toggled[index]++;
+- (void)send:(int)type at:(NSPoint)p {
+    done |= pv->event(pv, type, p.x, p.y, NULL);
     [self setNeedsDisplay:YES];
-    NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
 }
-- (void)mouseUp:(NSEvent *)e { [self flip]; }
-- (void)press:(id)sender { if (NSApp.currentEvent.type == NSEventTypeKeyDown) [self flip]; }
-- (BOOL)isAccessibilityElement { return YES; }
-- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityCheckBoxRole; }
-- (NSString *)accessibilityLabel { return title; }
-- (id)accessibilityValue { return @(on); }
-- (BOOL)accessibilityPerformPress { [self flip]; return YES; }
+- (void)mouseMoved:(NSEvent *)e { [self send:FO_POPUP_MOVE at:[self convertPoint:e.locationInWindow fromView:nil]]; }
+- (void)mouseDragged:(NSEvent *)e { [self mouseMoved:e]; }
+- (void)rightMouseDragged:(NSEvent *)e { [self mouseMoved:e]; }
+- (void)mouseDown:(NSEvent *)e { [self send:FO_POPUP_DOWN at:[self convertPoint:e.locationInWindow fromView:nil]]; }
+- (void)mouseUp:(NSEvent *)e { [self send:FO_POPUP_UP at:[self convertPoint:e.locationInWindow fromView:nil]]; }
+- (void)rightMouseUp:(NSEvent *)e { [self mouseUp:e]; }
+- (void)keyDown:(NSEvent *)e { [self interpretKeyEvents:@[ e ]]; }
+- (void)doCommandBySelector:(SEL)s {
+    done |= pv->event(pv, FO_POPUP_COMMAND, 0, 0, sel_getName(s));
+    [self setNeedsDisplay:YES];
+}
+- (void)insertText:(id)s replacementRange:(NSRange)r {
+    NSString *str = [s isKindOfClass:NSAttributedString.class] ? [s string] : s;
+    marked = nil;
+    done |= pv->event(pv, FO_POPUP_TEXT, 0, 0, str.UTF8String ? str.UTF8String : "");
+    [self setNeedsDisplay:YES];
+}
+- (void)setMarkedText:(id)s selectedRange:(NSRange)a replacementRange:(NSRange)b {
+    NSString *str = [s isKindOfClass:NSAttributedString.class] ? [s string] : s;
+    marked = str.length ? [str copy] : nil;
+}
+- (void)unmarkText { marked = nil; }
+- (BOOL)hasMarkedText { return marked.length > 0; }
+- (NSRange)markedRange { return marked.length ? NSMakeRange(0, marked.length) : NSMakeRange(NSNotFound, 0); }
+- (NSRange)selectedRange { return NSMakeRange(marked.length, 0); }
+- (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText { return @[]; }
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)r actualRange:(NSRangePointer)a { return nil; }
+- (NSUInteger)characterIndexForPoint:(NSPoint)p { return NSNotFound; }
+- (NSRect)firstRectForCharacterRange:(NSRange)r actualRange:(NSRangePointer)a { return [self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]]; }
 @end
-
-static NSString *title_of(const char *s) {
-    NSString *t = [NSString stringWithUTF8String:s];
-    return t ? t : @"";
+static NSRect place(NSView *owner, double x, double y, double w, double h) {
+    NSPoint p = [owner.window convertPointToScreen:[owner convertPoint:NSMakePoint(x, y) toView:nil]];
+    NSRect vis = owner.window.screen.visibleFrame, fr = NSMakeRect(p.x, p.y - h, w, h);
+    fr.origin.x = fmax(NSMinX(vis), fmin(fr.origin.x, NSMaxX(vis) - w));
+    fr.origin.y = fmax(NSMinY(vis), fmin(fr.origin.y, NSMaxY(vis) - h));
+    return fr;
 }
-static NSMenuItem *option(NSString *title, int on, int i, NSFont *font, unsigned char *toggled) {
-    FoOptionView *v = [FoOptionView new];
-    v->title = title;
-    v->font = font;
-    v->toggled = toggled;
-    v->index = i;
-    v->on = on;
-    CGFloat h = fmax(22, ceil(font.ascender - font.descender) + 6), w = [title sizeWithAttributes:@{ NSFontAttributeName: font }].width + 44;
-    v.frame = NSMakeRect(0, 0, w, h);
-    v.autoresizingMask = NSViewWidthSizable;
-    NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:title action:@selector(press:) keyEquivalent:@""];
-    it.target = v;
-    it.view = v;
-    return it;
+static void outside(FoPopView *view, NSEvent *e) {
+    NSPoint s = e.window ? [e.window convertPointToScreen:e.locationInWindow] : e.locationInWindow;
+    NSPoint q = [view convertPoint:[view.window convertPointFromScreen:s] fromView:nil];
+    NSEventType t = e.type;
+    int type = t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown ? FO_POPUP_DOWN : t == NSEventTypeLeftMouseUp || t == NSEventTypeRightMouseUp ? FO_POPUP_UP : FO_POPUP_MOVE;
+    [view send:type at:q];
 }
-int fo_mac_menu(NSView *v, const char *const *items, int n, double x, double y, NSFont *font, unsigned char *toggled) {
-    FoMenuPick *t = [FoMenuPick new];
-    NSMenu *m = [[NSMenu alloc] initWithTitle:@""], *cur = m, *stack[8];
-    NSFont *of = font ? font : [NSFont menuFontOfSize:0];
-    int sp = 0;
-    m.autoenablesItems = NO;
-    if (font) m.font = font;
-    for (int i = 0; i < n; i++) {
-        const char *s = items[i];
-        if (!strcmp(s, "<")) { if (sp) cur = stack[--sp]; continue; }
-        if (s[0] == '>' && sp < 8) {
-            NSMenuItem *head = [cur addItemWithTitle:title_of(s + 1) action:nil keyEquivalent:@""];
-            NSMenu *sub = [[NSMenu alloc] initWithTitle:title_of(s + 1)];
-            sub.autoenablesItems = NO;
-            if (font) sub.font = font;
-            [cur setSubmenu:sub forItem:head];
-            stack[sp++] = cur;
-            cur = sub;
-            continue;
+int fo_mac_popup(NSView *owner, double x, double y, FoPopupView *v) {
+    if (!owner.window) return 0;
+    FoPopPanel *win = [[FoPopPanel alloc] initWithContentRect:place(owner, x, y, v->w, v->h) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    FoPopView *view = [[FoPopView alloc] initWithFrame:NSMakeRect(0, 0, v->w, v->h)];
+    NSWindow *prev = owner.window;
+    view->pv = v;
+    win.level = NSPopUpMenuWindowLevel;
+    win.hasShadow = YES;
+    win.hidesOnDeactivate = NO;
+    win.releasedWhenClosed = NO;
+    win.acceptsMouseMovedEvents = YES;
+    win.contentView = view;
+    [win makeKeyAndOrderFront:nil];
+    [win makeFirstResponder:view];
+    while (!view->done) {
+        @autoreleasepool {
+            NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantFuture inMode:NSDefaultRunLoopMode dequeue:YES];
+            NSEventType t = e.type;
+            BOOL mouse = t == NSEventTypeLeftMouseDown || t == NSEventTypeRightMouseDown || t == NSEventTypeLeftMouseUp || t == NSEventTypeRightMouseUp || t == NSEventTypeMouseMoved || t == NSEventTypeLeftMouseDragged || t == NSEventTypeRightMouseDragged;
+            if (mouse && e.window != win) outside(view, e);
+            else if (e) [NSApp sendEvent:e];
         }
-        if (!strcmp(s, "-")) { [cur addItem:NSMenuItem.separatorItem]; continue; }
-        if (s[0] == '~') {
-            int on = !strncmp(s + 1, "✓ ", strlen("✓ "));
-            [cur addItem:option(title_of(s + 1 + (on ? strlen("✓ ") : 0)), on, i, of, toggled)];
-            continue;
-        }
-        int off = s[0] == '!';
-        NSMenuItem *it = [cur addItemWithTitle:title_of(s + off) action:@selector(picked:) keyEquivalent:@""];
-        it.enabled = !off;
-        it.tag = 1000 + i;
-        it.target = t;
     }
-    t->pick = -1;
-    [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(x, y) inView:v];
-    return t->pick >= 0 && t->pick < n ? t->pick : -1;
+    [win orderOut:nil];
+    [prev makeKeyWindow];
+    return 1;
 }
