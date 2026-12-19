@@ -80,7 +80,7 @@ static const char *const TEX[][2] = {
     { "rightarrow", "→" }, { "to", "→" }, { "leftarrow", "←" }, { "gets", "←" }, { "leftrightarrow", "↔" }, { "Rightarrow", "⇒" },
     { "Leftarrow", "⇐" }, { "Leftrightarrow", "⇔" }, { "implies", "⇒" }, { "iff", "⇔" }, { "mapsto", "↦" }, { "uparrow", "↑" },
     { "downarrow", "↓" }, { "times", "×" }, { "cdot", "·" }, { "div", "÷" }, { "pm", "±" }, { "approx", "≈" }, { "sim", "∼" },
-    { "neq", "≠" }, { "ne", "≠" }, { "leq", "≤" }, { "le", "≤" }, { "geq", "≥" }, { "ge", "≥" }, { "ll", "≪" }, { "gg", "≫" },
+    { "neq", "≠" }, { "ne", "≠" }, { "leq", "≤" }, { "le", "≤" }, { "geq", "≥" }, { "ge", "≥" }, { "ll", "«" }, { "gg", "»" },
     { "equiv", "≡" }, { "infty", "∞" }, { "deg", "°" }, { "circ", "°" }, { "ldots", "…" }, { "dots", "…" }, { "cdots", "⋯" },
     { "in", "∈" }, { "notin", "∉" }, { "subset", "⊂" }, { "cup", "∪" }, { "cap", "∩" }, { "forall", "∀" }, { "exists", "∃" },
     { "neg", "¬" }, { "land", "∧" }, { "lor", "∨" }, { "sqrt", "√" }, { "sum", "Σ" }, { "prod", "Π" }, { "partial", "∂" },

@@ -5,7 +5,9 @@
 #include <pthread.h>
 #include <dirent.h>
 #include <limits.h>
+#ifdef __clang__
 #pragma clang diagnostic ignored "-Wc23-extensions"
+#endif
 static const char L_ada[] = {
 #embed "languages/ada.lang"
 };

@@ -10,9 +10,18 @@
 #ifndef APP_NAME
 #define APP_NAME "Rosetta Stoned"
 #endif
+#ifdef __APPLE__
+#define FO_DATA_DIR "Library/Application Support"
+#else
+#define FO_DATA_DIR ".local/share"
+#endif
 static inline void fo_app_support_dir(char *out, size_t cap) {
     const char *home = getenv("HOME");
-    snprintf(out, cap, "%s/Library/Application Support/" APP_NAME, home ? home : "/tmp");
+    snprintf(out, cap, "%s/.local", home ? home : "/tmp");
+    mkdir(out, 0755);
+    snprintf(out, cap, "%s/" FO_DATA_DIR, home ? home : "/tmp");
+    mkdir(out, 0755);
+    snprintf(out, cap, "%s/" FO_DATA_DIR "/" APP_NAME, home ? home : "/tmp");
     mkdir(out, 0755);
 }
 #define FO_MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -20,7 +29,9 @@ static inline void fo_app_support_dir(char *out, size_t cap) {
 #define FO_CLAMP(x, a, b) FO_MIN(FO_MAX((x), (a)), (b))
 #define FO_COUNT_OF(a) (sizeof(a) / sizeof((a)[0]))
 static inline double fo_now_ms(void) {
-    return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
 }
 static inline void *fo_malloc(size_t n) {
     void *p = malloc(n ? n : 1);

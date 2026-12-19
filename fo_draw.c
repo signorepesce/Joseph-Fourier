@@ -11,15 +11,11 @@ static const uint32_t PAL[FO_TOKEN_COUNT] = {
 };
 #if defined(_WIN32)
 static const char *const SRC[5][2] = { { "C:/Windows/Fonts/segoeui.ttf", "" }, { "C:/Windows/Fonts/segoeuib.ttf", "" }, { "C:/Windows/Fonts/consola.ttf", "" }, { "C:/Windows/Fonts/consolab.ttf", "" }, { "C:/Windows/Fonts/consolai.ttf", "" } };
-static const char *const FALLBACK[] = { "C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/arialuni.ttf", "C:/Windows/Fonts/arial.ttf" };
 #elif defined(__APPLE__)
 static const char *const SRC[5][2] = { { "/System/Library/Fonts/HelveticaNeue.ttc", "HelveticaNeue" }, { "/System/Library/Fonts/HelveticaNeue.ttc", "HelveticaNeue-Bold" }, { "/System/Library/Fonts/Menlo.ttc", "Menlo-Regular" }, { "/System/Library/Fonts/Menlo.ttc", "Menlo-Bold" }, { "/System/Library/Fonts/Menlo.ttc", "Menlo-Italic" } };
-static const char *const FALLBACK[] = { "/System/Library/Fonts/LucidaGrande.ttc", "/System/Library/Fonts/STHeiti Light.ttc", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/System/Library/Fonts/Apple Symbols.ttf", "/System/Library/Fonts/Menlo.ttc", "/System/Library/Fonts/Geneva.ttf" };
 #else
 static const char *const SRC[5][2] = { { "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", "" }, { "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf", "" } };
-static const char *const FALLBACK[] = { "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/freefont/FreeSerif.ttf" };
 #endif
-static const FoFace *FALL[FO_COUNT_OF(FALLBACK)];
 static const FoFace *face(int k) {
     static const FoFace *F[5];
     static int tried[5];
@@ -45,15 +41,11 @@ int fo_utf8_decode(const unsigned char *s, int n, uint32_t *cp) {
 }
 typedef struct { const FoFace *f; int g; } Gl;
 static Gl glyph(const FoFace *f, uint32_t cp) {
-    static struct { uint32_t cp; const FoFace *base, *f; int g; } C[1024];
     int g = fo_face_glyph(f, cp);
     if (g || cp < 0x20) return (Gl){ f, g };
-    unsigned h = (cp * 2654435761u) & 1023;
-    if (C[h].base == f && C[h].cp == cp) return (Gl){ C[h].f, C[h].g };
-    Gl q = { f, 0 };
-    for (size_t i = 0; i < FO_COUNT_OF(FALL) && !q.g; i++) if (FALL[i] && (g = fo_face_glyph(FALL[i], cp)) != 0) q = (Gl){ FALL[i], g };
-    C[h].cp = cp; C[h].base = f; C[h].f = q.f; C[h].g = q.g;
-    return q;
+    const FoFace *m = face(2) != f ? face(2) : face(0);
+    g = fo_face_glyph(m, cp);
+    return g ? (Gl){ m, g } : (Gl){ f, 0 };
 }
 double fo_glyph_advance(int font, uint32_t cp) {
     const Font *F = &FONTS[font];
@@ -66,7 +58,6 @@ double fo_font_ascent(int font) { return FONTS[font].f ? fo_face_ascent(FONTS[fo
 static double descent(int font) { return FONTS[font].f ? fo_face_descent(FONTS[font].f) * FONTS[font].size : 0; }
 void fo_fonts_init(double size) {
     double ms = size / FO_ZOOM, zk = size / 12.0;
-    for (size_t i = 0; i < FO_COUNT_OF(FALL); i++) if (!FALL[i]) FALL[i] = fo_face_open(FALLBACK[i], "");
     FONTS[FO_FONT_MONO] = mk(2, ms); FONTS[FO_FONT_UI] = mk(0, 12.5); FONTS[FO_FONT_UI_BOLD] = mk(1, 12); FONTS[FO_FONT_TITLE] = mk(1, 15);
     FONTS[FO_FONT_SMALL] = mk(0, 11); FONTS[FO_FONT_SMALL_BOLD] = mk(1, 10.5); FONTS[FO_FONT_BIG] = mk(1, 40);
     FONTS[FO_FONT_GUTTER] = mk(2, FO_MAX(8.0, size - 2) / FO_ZOOM); FONTS[FO_FONT_MONO_BOLD] = mk(3, ms); FONTS[FO_FONT_MONO_ITALIC] = mk(4, ms);
