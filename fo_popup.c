@@ -1,4 +1,7 @@
 #include "fo_core.h"
+#include <dirent.h>
+#include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 enum { MI_ACT, MI_OFF, MI_SEP, MI_OPT, MI_HEAD };
 typedef struct { const char *s; int idx, kind, on, depth; double y, h; } Mi;
@@ -154,9 +157,190 @@ int fo_dialog_run(const char *msg, const char *info, const char *b1, const char 
     if (!run(&v, (FO_STATE.w - d.w) / 2, (FO_STATE.h - d.h) / 3)) { fprintf(stderr, "%s %s\n", d.msg, info ? info : ""); return 0; }
     return d.pick;
 }
-char *fo_path_dialog(const char *msg, const char *name) {
-    char buf[1024];
+typedef struct { char *name; int dir; } Ent;
+typedef struct {
+    const char *msg;
+    char dir[1024], name[256], out[1280], place[9][1024];
+    const char *label[9];
+    Ent *e;
+    size_t n, cap;
+    int save, np, sel, pick;
+    double off, t, px[9], pw[9];
+} Br;
+enum { BR_W = 560, BR_H = 440, BR_ROW = 22 };
+static char LAST[1024];
+static FoRect br_list(void) { return fo_rect(20, 100, BR_W - 40, BR_H - 156); }
+static FoRect br_button(int i) { return fo_rect(BR_W - 110 - 100 * i, BR_H - 44, 90, 24); }
+static double br_max(const Br *b) { return FO_MAX(0.0, (double)b->n * BR_ROW - br_list().h); }
+static int ent_cmp(const void *a, const void *b) {
+    const Ent *x = a, *y = b;
+    return x->dir != y->dir ? y->dir - x->dir : strcasecmp(x->name, y->name);
+}
+static void br_go(Br *b, const char *dir) {
+    snprintf(b->dir, sizeof b->dir, "%s", dir[0] ? dir : "/");
+    for (size_t i = 0; i < b->n; i++) free(b->e[i].name);
+    b->n = 0;
+    b->sel = -1;
+    b->off = 0;
+    DIR *d = opendir(b->dir);
+    for (struct dirent *de; d && (de = readdir(d));) {
+        if (de->d_name[0] == '.') continue;
+        char p[1280];
+        struct stat st;
+        snprintf(p, sizeof p, "%s/%s", strcmp(b->dir, "/") ? b->dir : "", de->d_name);
+        int folder = de->d_type == DT_DIR || ((de->d_type == DT_LNK || de->d_type == DT_UNKNOWN) && !stat(p, &st) && S_ISDIR(st.st_mode));
+        FO_GROW(b->e, b->cap, b->n + 1);
+        b->e[b->n++] = (Ent){ fo_strdup(de->d_name), folder };
+    }
+    if (d) closedir(d);
+    qsort(b->e, b->n, sizeof *b->e, ent_cmp);
+}
+static void br_up(Br *b) {
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s", b->dir);
+    char *s = strrchr(dir, '/');
+    if (s) *s = 0;
+    br_go(b, dir);
+}
+static void br_places(Br *b) {
+    static const char *const NAMES[] = { "Desktop", "Documents", "Downloads", "Movies", "Videos", "Pictures", "Music" };
     const char *home = getenv("HOME");
-    snprintf(buf, sizeof(buf), "%s/%s", home ? home : "", name ? name : "");
-    return fo_dialog_run(msg, NULL, "OK", "Cancel", NULL, buf, sizeof(buf)) == 0 && buf[0] ? fo_strdup(buf) : NULL;
+    struct stat st;
+    double x = 20;
+    b->np = 0;
+    for (int i = -1; i <= (int)FO_COUNT_OF(NAMES); i++) {
+        int k = b->np;
+        if (i < 0) snprintf(b->place[k], sizeof b->place[k], "%s", home ? home : "/");
+        else if (i < (int)FO_COUNT_OF(NAMES)) snprintf(b->place[k], sizeof b->place[k], "%s/%s", home ? home : "", NAMES[i]);
+        else snprintf(b->place[k], sizeof b->place[k], "/");
+        if (stat(b->place[k], &st) || !S_ISDIR(st.st_mode)) continue;
+        b->label[k] = i < 0 ? "Home" : i < (int)FO_COUNT_OF(NAMES) ? NAMES[i] : "/";
+        b->pw[k] = fo_text_width(FO_FONT_SMALL_BOLD, b->label[k]) + 18;
+        b->px[k] = x;
+        x += b->pw[k] + 6;
+        b->np++;
+    }
+}
+static void br_paint_list(const Br *b, FoCanvas c) {
+    FoRect l = br_list();
+    fo_fill_rect(c, l, 0xffffff, 1);
+    fo_stroke_color(c, 0xb0b5bd, 1);
+    fo_stroke_rect(c, fo_rect(l.x + 0.5, l.y + 0.5, l.w - 1, l.h - 1));
+    fo_save(c);
+    fo_clip(c, fo_rect(l.x + 1, l.y + 1, l.w - 2, l.h - 2));
+    for (size_t i = (size_t)(b->off / BR_ROW); i < b->n; i++) {
+        double y = l.y + (double)i * BR_ROW - b->off;
+        if (y > l.y + l.h) break;
+        int lit = (int)i == b->sel;
+        if (lit) fo_fill_rect(c, fo_rect(l.x + 1, y, l.w - 2, BR_ROW), 0x3b74dc, 1);
+        char s[300];
+        snprintf(s, sizeof s, "%s%s", b->e[i].name, b->e[i].dir ? "/" : "");
+        fo_draw_text_cut(c, b->e[i].dir ? FO_FONT_UI_BOLD : FO_FONT_UI, s, l.x + 10, y + 15, l.w - 20, lit ? 0xffffff : 0x1d2330, 1);
+    }
+    if (!b->n) fo_draw_text(c, FO_FONT_SMALL, "Empty folder", l.x + 10, l.y + 18, 0x8a909a, 1);
+    fo_restore(c);
+}
+static void br_chip(FoCanvas c, FoRect r, const char *s, int on) {
+    fo_add_rounded_rect(c, r, r.h / 2);
+    fo_fill_color(c, on ? 0x3b74dc : 0xffffff, 1);
+    fo_fill_path(c);
+    fo_add_rounded_rect(c, fo_rect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1), r.h / 2);
+    fo_stroke_color(c, on ? 0x2c5fbf : 0xb0b5bd, 1);
+    fo_stroke_path(c);
+    fo_draw_text(c, FO_FONT_SMALL_BOLD, s, r.x + (r.w - fo_text_width(FO_FONT_SMALL_BOLD, s)) / 2, r.y + r.h / 2 + 4, on ? 0xffffff : 0x1d2330, 1);
+}
+static void br_paint(FoPopupView *v) {
+    const Br *b = v->ctx;
+    FoCanvas c = v->canvas;
+    fo_cut_text_mute(1);
+    fo_fill_rect(c, fo_rect(0, 0, BR_W, BR_H), 0xf2f2f2, 1);
+    fo_stroke_color(c, 0xb0b5bd, 1);
+    fo_line_width(c, 1);
+    fo_stroke_rect(c, fo_rect(0.5, 0.5, BR_W - 1, BR_H - 1));
+    fo_draw_text(c, FO_FONT_UI_BOLD, b->msg, 20, 26, 0x1d2330, 1);
+    for (int i = 0; i < b->np; i++) br_chip(c, fo_rect(b->px[i], 40, b->pw[i], 20), b->label[i], !strcmp(b->dir, b->place[i]));
+    br_chip(c, fo_rect(20, 70, 26, 22), "\u25c0", 0);
+    fo_draw_text_cut(c, FO_FONT_UI, b->dir, 54, 86, BR_W - 74, 0x4a5262, 1);
+    br_paint_list(b, c);
+    if (b->save) {
+        FoRect f = fo_rect(20, BR_H - 44, 240, 24);
+        fo_fill_rect(c, f, 0xffffff, 1);
+        fo_stroke_rect(c, fo_rect(f.x + 0.5, f.y + 0.5, f.w - 1, f.h - 1));
+        double tw = fo_draw_text_cut(c, FO_FONT_UI, b->name, f.x + 6, f.y + 16, f.w - 14, 0x1d2330, 1);
+        fo_vertical_line(c, f.x + 7 + tw, f.y + 5, f.y + f.h - 5, 0x3b74dc, 1);
+    }
+    br_chip(c, br_button(0), b->save ? "Save" : "Open", 1);
+    br_chip(c, br_button(1), "Cancel", 0);
+    fo_cut_text_mute(0);
+}
+static int br_accept(Br *b, int i) {
+    const char *dir = strcmp(b->dir, "/") ? b->dir : "";
+    if (b->save && !b->name[0]) return 0;
+    if (b->save) snprintf(b->out, sizeof b->out, "%s/%s", dir, b->name);
+    else if (i >= 0) snprintf(b->out, sizeof b->out, "%s/%s", dir, b->e[i].name);
+    else snprintf(b->out, sizeof b->out, "%s", b->dir);
+    b->pick = 1;
+    return 1;
+}
+static int br_open(Br *b, int i) {
+    if (i < 0 || !b->e[i].dir) return br_accept(b, i);
+    char dir[1280];
+    snprintf(dir, sizeof dir, "%s/%s", strcmp(b->dir, "/") ? b->dir : "", b->e[i].name);
+    br_go(b, dir);
+    return 0;
+}
+static int br_click(Br *b, double x, double y) {
+    for (int i = 0; i < b->np; i++) if (fo_rect_contains(fo_rect(b->px[i], 40, b->pw[i], 20), x, y)) { br_go(b, b->place[i]); return 0; }
+    if (fo_rect_contains(fo_rect(20, 70, 26, 22), x, y)) { br_up(b); return 0; }
+    if (fo_rect_contains(br_button(0), x, y)) return br_accept(b, b->sel);
+    if (fo_rect_contains(br_button(1), x, y)) return 1;
+    FoRect l = br_list();
+    if (!fo_rect_contains(l, x, y)) return 0;
+    int i = (int)((y - l.y + b->off) / BR_ROW);
+    if (i >= (int)b->n) { b->sel = -1; return 0; }
+    double now = fo_now_ms();
+    if (i == b->sel && now - b->t < 400) return br_open(b, i);
+    b->sel = i;
+    b->t = now;
+    if (b->save && !b->e[i].dir) snprintf(b->name, sizeof b->name, "%s", b->e[i].name);
+    return 0;
+}
+static int br_key(Br *b, const char *cmd) {
+    size_t n = strlen(b->name);
+    if (!strcmp(cmd, "cancelOperation:")) return 1;
+    if (!strcmp(cmd, "insertNewline:")) return b->sel >= 0 && !b->save ? br_open(b, b->sel) : br_accept(b, b->sel);
+    if (!strcmp(cmd, "deleteBackward:") && b->save && n) {
+        while (n > 1 && (b->name[n - 1] & 0xC0) == 0x80) n--;
+        b->name[n - 1] = 0;
+    } else if (!strcmp(cmd, "deleteBackward:")) {
+        br_up(b);
+    }
+    int d = !strcmp(cmd, "moveDown:") ? 1 : !strcmp(cmd, "moveUp:") ? -1 : 0;
+    if (d && b->n) {
+        b->sel = FO_CLAMP(b->sel + d, 0, (int)b->n - 1);
+        double y = b->sel * BR_ROW, h = br_list().h;
+        b->off = FO_CLAMP(b->off, y + BR_ROW - h, y);
+    }
+    return 0;
+}
+static int br_event(FoPopupView *v, int type, double x, double y, const char *text) {
+    Br *b = v->ctx;
+    if (type == FO_POPUP_SCROLL) b->off = FO_CLAMP(b->off + y, 0.0, br_max(b));
+    if (type == FO_POPUP_TEXT && b->save && strlen(b->name) + strlen(text) < sizeof b->name) strcat(b->name, text);
+    if (type == FO_POPUP_COMMAND) return br_key(b, text);
+    return type == FO_POPUP_UP && br_click(b, x, y);
+}
+char *fo_path_dialog(const char *msg, const char *name) {
+    static Br b;
+    const char *home = getenv("HOME");
+    b.msg = msg ? msg : "";
+    b.save = name != NULL;
+    b.pick = 0;
+    snprintf(b.name, sizeof b.name, "%s", name ? name : "");
+    br_places(&b);
+    br_go(&b, LAST[0] ? LAST : home ? home : "/");
+    FoPopupView v = { BR_W, BR_H, NULL, br_event, br_paint, &b, NULL };
+    char *r = run(&v, (FO_STATE.w - BR_W) / 2, (FO_STATE.h - BR_H) / 3) && b.pick ? fo_strdup(b.out) : NULL;
+    if (r) snprintf(LAST, sizeof LAST, "%s", b.dir);
+    return r;
 }

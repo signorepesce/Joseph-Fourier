@@ -395,6 +395,7 @@ static int h_popup(void *w, double x, double y, FoPopupView *v) {
         double ex = (int16_t)get16(e + 24) / SCALE, ey = (int16_t)get16(e + 26) / SCALE;
         if (t == 12 && get32(e + 4) == POP) { pop_present(v); continue; }
         if (t == 2) key(e);
+        else if ((t == 4 || t == 5) && (e[1] == 4 || e[1] == 5)) { if (t == 4) POPDONE = v->event(v, FO_POPUP_SCROLL, 0, e[1] == 4 ? -48 : 48, NULL); }
         else if ((t == 4 || t == 5) && e[1] <= 3) POPDONE = v->event(v, t == 4 ? FO_POPUP_DOWN : FO_POPUP_UP, ex, ey, NULL);
         else if (t == 6) POPDONE = v->event(v, FO_POPUP_MOVE, ex, ey, NULL);
         else if (t > 1 && NQ < (int)FO_COUNT_OF(QUEUE)) memcpy(QUEUE[NQ++], e, 32);

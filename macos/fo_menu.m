@@ -43,6 +43,10 @@
 - (void)mouseDown:(NSEvent *)e { [self send:FO_POPUP_DOWN at:[self convertPoint:e.locationInWindow fromView:nil]]; }
 - (void)mouseUp:(NSEvent *)e { [self send:FO_POPUP_UP at:[self convertPoint:e.locationInWindow fromView:nil]]; }
 - (void)rightMouseUp:(NSEvent *)e { [self mouseUp:e]; }
+- (void)scrollWheel:(NSEvent *)e {
+    done |= pv->event(pv, FO_POPUP_SCROLL, 0, -e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 16), NULL);
+    [self setNeedsDisplay:YES];
+}
 - (void)keyDown:(NSEvent *)e { [self interpretKeyEvents:@[ e ]]; }
 - (void)doCommandBySelector:(SEL)s {
     done |= pv->event(pv, FO_POPUP_COMMAND, 0, 0, sel_getName(s));

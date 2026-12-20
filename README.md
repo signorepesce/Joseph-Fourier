@@ -207,7 +207,7 @@ Every framework command, one line each.
 - `fo_menu_toggled(i)` — 1 if option i was ticked or unticked.
 - `fo_alert(msg, info, b1, b2, b3)` — an alert. Returns the button pressed.
 - `fo_prompt(msg, default)` — asks for a line of text.
-- `fo_open_panel()`, `fo_save_panel(name)` — choose a file.
+- `fo_open_panel()`, `fo_save_panel(name)` — a folder browser to choose a file or folder, or where to save.
 - `fo_clipboard_set(s, n)`, `fo_clipboard_get(&n)`, `fo_clipboard_image(png_out)`, `fo_clipboard_set_image(path)`.
 - `fo_open_file(path)`, `fo_reveal_in_finder(path)`, `fo_move_to_trash(path)`, `fo_watch_folder(root)`.
 - `fo_resource(name, out, cap)` — the path of a file in the app bundle.

@@ -207,7 +207,7 @@ void fo_reader_split(int i);
 int fo_reader_focus_at(double x, double y);
 int fo_reader_menu(int i, double x, double y);
 void fo_reader_draw(FoCanvas c, FoRect r, FoDocumentText doc, FoPageDraw page);
-enum { FO_POPUP_MOVE = 1, FO_POPUP_DOWN, FO_POPUP_UP, FO_POPUP_TEXT, FO_POPUP_COMMAND };
+enum { FO_POPUP_MOVE = 1, FO_POPUP_DOWN, FO_POPUP_UP, FO_POPUP_TEXT, FO_POPUP_COMMAND, FO_POPUP_SCROLL };
 typedef struct FoPopupView FoPopupView;
 struct FoPopupView {
     double w, h;
