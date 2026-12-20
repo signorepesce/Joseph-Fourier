@@ -8,8 +8,8 @@ FO_WEAK FoState *const fo_state = &STATE;
 FO_WEAK const FoMenuItem FO_APP_MENUS[1] = { { 0 } };
 FO_WEAK const int FO_APP_MENU_COUNT = 0;
 FO_WEAK const double FO_APP_SIZE[2] = { 1280, 820 };
-static FoCanvas CTX;
-static struct { double x, y, px, py, rx, ry; int down, released, clicked, n; } IN;
+static FoCanvas CTX, ACT;
+static struct { double x, y, px, py, rx, ry; int down, released, n; } IN;
 FO_WEAK void fo_on_start(void) {}
 FO_WEAK void fo_on_draw(void) {}
 
@@ -19,23 +19,27 @@ FO_WEAK void fo_app_init(void) {
     fo_fonts_init(13);
     fo_on_start();
 }
-FO_WEAK void fo_app_draw(FoCanvas c, double w, double h) {
+static void frame(FoCanvas c, double w, double h) {
     CTX = c;
     FO_STATE.w = w;
     FO_STATE.h = h;
     FO_STATE.nhot = 0;
     FO_STATE.pressed = 0;
-    IN.n = IN.clicked = 0;
+    IN.n = 0;
     fo_fill_rect(c, fo_rect(0, 0, w, h), 0xf2f4f7, 1);
     fo_on_draw();
-    IN.released = 0;
-    if (IN.clicked) fo_redraw();
 }
+FO_WEAK void fo_app_draw(FoCanvas c, double w, double h) { frame(c, w, h); }
 FO_WEAK void fo_app_mouse(int type, double x, double y, int clicks, int mods) {
     IN.x = x;
     IN.y = y;
     if (type == FO_MOUSE_DOWN) { IN.down = 1; IN.px = x; IN.py = y; }
-    else if (type == FO_MOUSE_UP) { IN.down = 0; IN.released = 1; IN.rx = x; IN.ry = y; }
+    else if (type == FO_MOUSE_UP) {
+        IN.down = 0; IN.released = 1; IN.rx = x; IN.ry = y;
+        if (!ACT) ACT = fo_canvas_new(1, 1, 1);
+        frame(ACT, FO_STATE.w, FO_STATE.h);
+        IN.released = 0;
+    }
     fo_redraw();
 }
 FO_WEAK void fo_app_mouse_moved(double x, double y) { IN.x = x; IN.y = y; }
@@ -56,7 +60,7 @@ static int press(FoRect r, int *n) {
     int began = fo_rect_contains(r, IN.px, IN.py);
     if (IN.down && began && fo_rect_contains(r, IN.x, IN.y)) { FO_STATE.pressed = FO_HK; FO_STATE.pressed_arg = *n; FO_STATE.pressed_inside = 1; }
     int clicked = IN.released && began && fo_rect_contains(r, IN.rx, IN.ry);
-    IN.clicked |= clicked;
+    if (clicked) IN.released = 0;
     return clicked;
 }
 int fo_button(FoRect r, const char *label) {
@@ -71,10 +75,9 @@ int fo_toggle(FoRect r, const char *label, int *on) {
     return clicked;
 }
 int fo_slider(FoRect r, double *v) {
-    int n;
-    press(r, &n);
+    int n, clicked = press(r, &n);
     double old = *v, y = r.y + r.h / 2;
-    if (fo_rect_contains(r, IN.px, IN.py) && (IN.down || IN.released)) *v = FO_CLAMP(((IN.down ? IN.x : IN.rx) - r.x) / r.w, 0.0, 1.0);
+    if (clicked || (IN.down && fo_rect_contains(r, IN.px, IN.py))) *v = FO_CLAMP(((clicked ? IN.rx : IN.x) - r.x) / r.w, 0.0, 1.0);
     fo_fill_rect(CTX, fo_rect(r.x, y - 2, r.w, 4), 0xc9ced6, 1);
     fo_fill_rect(CTX, fo_rect(r.x, y - 2, r.w * *v, 4), 0x3b74dc, 1);
     fo_fill_color(CTX, 0xffffff, 1);
