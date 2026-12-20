@@ -232,7 +232,8 @@ static void build_menus(void) {
     [g_win makeFirstResponder:g_view];
     fo_app_init();
     [g_win makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
+    [g_win orderFrontRegardless];
+    [NSApp activate];
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)s { return fo_app_can_quit() ? NSTerminateNow : NSTerminateCancel; }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)s { return YES; }
