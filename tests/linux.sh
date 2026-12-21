@@ -22,7 +22,7 @@ same() {
     sleep 0.3
     if r=$("$D/app" --screen "$D/fb/Xvfb_screen0" "$HOME/canvas.png" "$X" "$Y"); then echo "ok    $1: $r"; else echo "FAIL  $1: $r"; bad=1; fi
 }
-ls ./*.c linux/*.c tests/linux.c | xargs -P 6 -I{} sh -c 'cc -std=c11 -O2 '"$FLAGS"' -I. -DAPP_NAME="\"NessC Test\"" -c {} -o '"$D"'/o/$(basename {}).o' || exit 1
+ls ./*.c linux/*.c tests/linux.c | xargs -P 6 -I{} sh -c 'cc -std=c11 -O2 '"$FLAGS"' -I. -DAPP_NAME="\"nessc Test\"" -c {} -o '"$D"'/o/$(basename {}).o' || exit 1
 cc $FLAGS "$D"/o/*.o -o "$D/app" -lm -lpthread || exit 1
 Xvfb :77 -screen 0 1000x700x24 -fbdir "$D/fb" $XARGS >/dev/null 2>&1 &
 XV=$!
@@ -35,7 +35,7 @@ X=0 Y=0 i=0
 while [ "$X$Y" = 00 ] && [ $i -lt 50 ]; do
     sleep 0.1
     i=$((i + 1))
-    W=$(xdotool search --name '^NessC Test$' | tail -1)
+    W=$(xdotool search --name '^nessc Test$' | tail -1)
     [ -z "$W" ] || eval "$(xdotool getwindowgeometry --shell "$W")"
 done
 sleep 0.3
@@ -71,7 +71,7 @@ xdotool windowsize "$W" 620 420; sleep 0.4
 same "after resizing"
 A=$(pgrep -f "$D/app" | head -1); a=$(cut -d' ' -f14,15 "/proc/$A/stat"); sleep 3; b=$(cut -d' ' -f14,15 "/proc/$A/stat"); [ "$a" = "$b" ] && echo "ok    no processor time in 3 idle seconds" || { echo "FAIL  idle time went from $a to $b ticks"; bad=1; }
 key ctrl+e; sleep 0.8; [ "$(pgrep -f "$D/app" | wc -l)" = 2 ] && echo "ok    a second window" || { echo "FAIL  a second window"; bad=1; }
-xdotool search --name '^NessC Test$' | while read -r w; do xdotool windowfocus "$w"; sleep 0.2; xdotool key ctrl+w; sleep 0.2; done
+xdotool search --name '^nessc Test$' | while read -r w; do xdotool windowfocus "$w"; sleep 0.2; xdotool key ctrl+w; sleep 0.2; done
 sleep 0.3
 pgrep -f "$D/app" >/dev/null && { echo "FAIL  the windows did not close"; bad=1; } || echo "ok    the windows closed"
 grep -iE "sanitizer|runtime error" "$D/log" && bad=1

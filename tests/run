@@ -4,9 +4,9 @@ D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
 CC=${CC:-cc}
 LIBS="-lm -lpthread" SYSTEM="$D/none.c"
-[ "$(uname -s)" = Darwin ] && SYSTEM=macos/ness_apple.c LIBS="-framework CoreGraphics -framework ImageIO -framework CoreFoundation"
-echo '#include "ness_canvas_impl.h"
-NessImage ness_image_decode_platform(const char *path, int max_px) { return NULL; }' > "$D/none.c"
+[ "$(uname -s)" = Darwin ] && SYSTEM=macos/nessc_apple.c LIBS="-framework CoreGraphics -framework ImageIO -framework CoreFoundation"
+echo '#include "nessc_canvas_impl.h"
+NesscImage nessc_image_decode_platform(const char *path, int max_px) { return NULL; }' > "$D/none.c"
 ls ./*.c tests/core.c $SYSTEM | xargs -P 6 -I{} sh -c "$CC -std=c11 -g -O1 $FLAGS -I. -c {} -o $D/\$(basename {}).o" || exit 1
 $CC $FLAGS "$D"/*.o -o "$D/core" $LIBS || exit 1
 "$D/core" "$D" || exit 1
