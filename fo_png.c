@@ -262,8 +262,10 @@ FoImage fo_image_load(const char *path, int max_px) {
     size_t n = 0;
     uint8_t *d = slurp(path, &n);
     FoImage im = d && n > 8 && !memcmp(d, "icns", 4) ? icns(d, n) : d ? fo_png_decode(d, n) : NULL;
+    FoImage sys = im ? NULL : fo_image_decode_platform(path, max_px);
+    if (d && !im && !sys) im = fo_jpeg_decode(d, n);
     free(d);
-    if (!im) return fo_image_decode_platform(path, max_px);
+    if (!im) return sys;
     if (max_px > 0 && (im->w > max_px || im->h > max_px)) {
         double k = (double)max_px / FO_MAX(im->w, im->h);
         FoImage s = fo_image_scaled(im, FO_MAX(1, (int)lround(im->w * k)), FO_MAX(1, (int)lround(im->h * k)));

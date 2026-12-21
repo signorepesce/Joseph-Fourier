@@ -135,12 +135,14 @@ static XRun XR[4096];
 static int NXR, XBN, NO_XREC;
 static char XBUF[1 << 18];
 static struct { int on, owner; FoRect clip; double ax, ay, bx, by; } XS;
+static struct { double x, y; int kind, owner; char s[32]; } NAMES[512];
+static int NNAMES, POP_X = -1, POP_B, POP_N;
 static FoRect inter(FoRect a, FoRect b) {
     double x0 = FO_MAX(a.x, b.x), y0 = FO_MAX(a.y, b.y), x1 = FO_MIN(a.x + a.w, b.x + b.w), y1 = FO_MIN(a.y + a.h, b.y + b.h);
     return x1 < x0 || y1 < y0 ? fo_rect(0, 0, -1, -1) : fo_rect(x0, y0, x1 - x0, y1 - y0);
 }
 static void trunc_note(FoCanvas c, double x, double base, double w, const char *s) {
-    if (NO_TRUNC || FO_STATE.ntrunc >= (int)FO_COUNT_OF(FO_STATE.trunc) || !s || !*s) return;
+    if (NO_TRUNC || POP_X >= 0 || FO_STATE.ntrunc >= (int)FO_COUNT_OF(FO_STATE.trunc) || !s || !*s) return;
     FoRect r = inter(fo_rect(x, base - 13, w, 17), fo_clip_bounds(c));
     size_t n = FO_MIN(strlen(s), (size_t)4000);
     if (r.w < 4 || (size_t)TBN + n + 1 > sizeof(TBUF)) return;
@@ -173,6 +175,9 @@ void fo_cut_text_keep(const int *redo) {
     }
     NXR = k;
     XBN = tb;
+    k = 0;
+    for (int i = 0; i < NNAMES; i++) if (!redo[NAMES[i].owner]) NAMES[k++] = NAMES[i];
+    NNAMES = k;
 }
 static void xrec(FoCanvas c, int font, const char *s, double x, double base, double w, int n16) {
     if (NO_XREC || NO_TRUNC || !c || NXR >= (int)FO_COUNT_OF(XR) || !s || !*s || w < 1) return;
@@ -219,6 +224,63 @@ static int u8_at(const char *s, int len, int k16) {
     }
     return FO_MIN(i, len);
 }
+void fo_access_name(double x, double y, int kind, const char *name) {
+    if (NNAMES >= (int)FO_COUNT_OF(NAMES)) return;
+    if (NNAMES && !strcmp(NAMES[NNAMES - 1].s, name) && fabs(NAMES[NNAMES - 1].x - x) < 3 && fabs(NAMES[NNAMES - 1].y - y) < 3) return;
+    NAMES[NNAMES].x = x;
+    NAMES[NNAMES].y = y;
+    NAMES[NNAMES].kind = kind;
+    NAMES[NNAMES].owner = FO_STATE.hot_owner;
+    snprintf(NAMES[NNAMES++].s, sizeof NAMES[0].s, "%s", name);
+}
+void fo_access_popup(int open) {
+    if (POP_X >= 0) { NXR = POP_X; XBN = POP_B; NNAMES = POP_N; }
+    POP_X = open ? NXR : -1;
+    POP_B = XBN;
+    POP_N = NNAMES;
+}
+static int access_cmp(const void *pa, const void *pb) {
+    const FoAccessItem *a = pa, *b = pb;
+    int ya = (int)((a->r.y + a->r.h / 2) / 10), yb = (int)((b->r.y + b->r.h / 2) / 10);
+    return ya != yb ? ya - yb : (a->r.x > b->r.x) - (a->r.x < b->r.x);
+}
+static char *access_add(char *at, char *end, const char *s) {
+    if (*s && at < end) at += snprintf(at, (size_t)(end - at), "%s%s", at[-1] ? " " : "", s);
+    return FO_MIN(at, end);
+}
+static int access_items(const FoAccessItem **out, int popup) {
+    static FoAccessItem it[FO_COUNT_OF(XR) + FO_COUNT_OF(FO_STATE.hot)];
+    static char buf[sizeof(XBUF) + FO_COUNT_OF(FO_STATE.hot) + 64];
+    static int zone[FO_COUNT_OF(XR)];
+    int n = 0;
+    char *at = buf + 1, *end = buf + sizeof(buf) - 1;
+    for (int k = FO_MAX(POP_X, 0); k < NXR; k++) {
+        FoRect v = xvis(&XR[k]);
+        zone[k] = popup ? -1 : v.w < 1 ? -2 : fo_click_zone_at(v.x + v.w / 2, v.y + v.h / 2);
+    }
+    for (int z = 0; !popup && z < FO_STATE.nhot; z++) {
+        if (!FO_STATE.hot[z].enabled) continue;
+        *at = 0;
+        it[n] = (FoAccessItem){ FO_STATE.hot[z].r, at, FO_ACCESS_BUTTON };
+        for (int k = 0; k < NXR; k++) if (zone[k] == z) at = access_add(at, end, XBUF + XR[k].off);
+        for (int i = 0; i < NNAMES; i++) if (fo_click_zone_at(NAMES[i].x, NAMES[i].y) == z) { it[n].kind = NAMES[i].kind; at = access_add(at, end, NAMES[i].s); }
+        if (at == it[n].label && it[n].kind != FO_ACCESS_FIELD) continue;
+        if (at < end) at++;
+        n++;
+    }
+    for (int k = FO_MAX(POP_X, 0); k < NXR; k++) {
+        if (zone[k] != -1) continue;
+        it[n] = (FoAccessItem){ xvis(&XR[k]), XBUF + XR[k].off, FO_ACCESS_TEXT };
+        for (int i = popup ? POP_N : NNAMES; i < NNAMES; i++) if (fo_rect_contains(it[n].r, NAMES[i].x, NAMES[i].y)) { it[n].kind = NAMES[i].kind; if (NAMES[i].s[0]) it[n].label = NAMES[i].s; }
+        if (it[n].r.w >= 1) n++;
+    }
+    for (int i = 0; !popup && i < n; i++) it[i].r = fo_rect(it[i].r.x * FO_ZOOM, it[i].r.y * FO_ZOOM, it[i].r.w * FO_ZOOM, it[i].r.h * FO_ZOOM);
+    qsort(it, (size_t)n, sizeof *it, access_cmp);
+    *out = it;
+    return n;
+}
+int fo_access_items(const FoAccessItem **out) { return POP_X >= 0 ? 0 : access_items(out, 0); }
+int fo_access_popup_items(const FoAccessItem **out) { return POP_X >= 0 ? access_items(out, 1) : 0; }
 int fo_selection_hit(double x, double y) { return xat(x, y) >= 0; }
 int fo_selection_active(void) { return XS.on; }
 void fo_selection_clear(void) { XS.on = 0; }
@@ -421,6 +483,8 @@ double fo_draw_mono_cut(FoCanvas c, double x, double base, const char *s, uint32
     return (double)cols * FO_STATE.cw;
 }
 void fo_icon(FoCanvas c, int ic, double cx, double cy, double s, uint32_t col, double a) {
+    static const char *const NAME[] = { "", "Play", "Pause", "Stop", "Debug", "Sidebar", "Console", "Step Over", "Step Into", "Step Out", "Search", "Map" };
+    if (ic > 0 && ic < (int)FO_COUNT_OF(NAME)) fo_access_name(cx, cy, FO_ACCESS_BUTTON, NAME[ic]);
     fo_fill_color(c, col, a); fo_stroke_color(c, col, a);
     fo_round_caps(c); fo_round_joins(c);
     switch (ic) {

@@ -1,0 +1,2 @@
+FROM docker.io/library/alpine:latest
+RUN apk add --no-cache gcc musl-dev linux-headers xvfb xdotool openbox xclip font-dejavu libx11-dev libxext-dev libxinerama-dev

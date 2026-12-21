@@ -10,12 +10,15 @@ typedef struct { const char *msg, *info, *btn[3]; int nb, pick; char *field; siz
 static const uint8_t *frame(FoPopupView *v, double scale, int *pw, int *ph, size_t *stride) {
     v->canvas = fo_canvas_resize(v->canvas, v->w, v->h, scale);
     if (!v->canvas) return NULL;
+    fo_access_popup(1);
     v->paint(v);
     return fo_canvas_pixels(v->canvas, stride, pw, ph);
 }
 static int run(FoPopupView *v, double x, double y) {
     v->frame = frame;
+    v->access = fo_access_popup_items;
     int shown = fo_popup_show(x, y, v);
+    fo_access_popup(0);
     fo_canvas_free(v->canvas);
     v->canvas = NULL;
     return shown;
@@ -52,6 +55,7 @@ static void menu_paint(FoPopupView *v) {
         if (lit) { fo_add_rounded_rect(c, fo_rect(5, m->y, u->w - 10, m->h), 4); fo_fill_color(c, 0x3b74dc, 1); fo_fill_path(c); }
         uint32_t col = lit ? 0xffffff : m->kind == MI_OFF || m->kind == MI_HEAD ? 0x9aa0aa : 0x1d2330;
         double x = 24 + 14 * m->depth;
+        if (m->kind == MI_ACT || m->kind == MI_OPT) fo_access_name(x + 4, m->y + 10, FO_ACCESS_BUTTON, "");
         if (m->on) fo_draw_text(c, FO_FONT_UI, "✓", x - 15, m->y + 15, col, 1);
         fo_draw_text(c, m->kind == MI_HEAD ? FO_FONT_UI_BOLD : FO_FONT_UI, m->s, x, m->y + 15, col, 1);
     }
@@ -81,7 +85,7 @@ static int menu_key(Menu *u, const char *cmd) {
 static int menu_event(FoPopupView *v, int type, double x, double y, const char *text) {
     Menu *u = v->ctx;
     if (type == FO_POPUP_MOVE) { u->hi = menu_at(u, x, y); return 0; }
-    if (type == FO_POPUP_DOWN) return menu_at(u, x, y) < 0;
+    if (type == FO_POPUP_DOWN) { u->t0 = 0; return menu_at(u, x, y) < 0; }
     if (type == FO_POPUP_UP) return fo_now_ms() - u->t0 > 300 && activate(u, menu_at(u, x, y));
     return type == FO_POPUP_COMMAND && menu_key(u, text);
 }
@@ -90,7 +94,7 @@ int fo_menu_run(const char *const *items, int n, double x, double y, unsigned ch
     menu_build(&u, items, n);
     u.tog = toggled;
     u.t0 = fo_now_ms();
-    FoPopupView v = { u.w, menu_height(&u), NULL, menu_event, menu_paint, &u, NULL };
+    FoPopupView v = { .w = u.w, .h = menu_height(&u), .event = menu_event, .paint = menu_paint, .ctx = &u };
     return run(&v, x, y) ? u.pick : -1;
 }
 static void dlg_layout(Dlg *d) {
@@ -128,6 +132,7 @@ static void dlg_paint(FoPopupView *v) {
         fo_add_rounded_rect(c, fo_rect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1), 5);
         fo_stroke_color(c, i == 0 ? 0x2c5fbf : 0xb0b5bd, 1);
         fo_stroke_path(c);
+        fo_access_name(b.x + b.w / 2, b.y + 12, FO_ACCESS_BUTTON, "");
         fo_draw_text(c, FO_FONT_UI, d->btn[i], b.x + (b.w - fo_text_width(FO_FONT_UI, d->btn[i])) / 2, b.y + 16, i == 0 ? 0xffffff : 0x1d2330, 1);
     }
 }
@@ -153,7 +158,7 @@ static int dlg_event(FoPopupView *v, int type, double x, double y, const char *t
 int fo_dialog_run(const char *msg, const char *info, const char *b1, const char *b2, const char *b3, char *field, size_t cap) {
     Dlg d = { msg ? msg : "", info, { b1 ? b1 : "OK", b2, b3 }, b1 && b2 ? (b3 ? 3 : 2) : 1, 0, field, cap, 0, 0, 0, 0, { 0 }, { 0 } };
     dlg_layout(&d);
-    FoPopupView v = { d.w, d.h, NULL, dlg_event, dlg_paint, &d, NULL };
+    FoPopupView v = { .w = d.w, .h = d.h, .event = dlg_event, .paint = dlg_paint, .ctx = &d };
     if (!run(&v, (FO_STATE.w - d.w) / 2, (FO_STATE.h - d.h) / 3)) { fprintf(stderr, "%s %s\n", d.msg, info ? info : ""); return 0; }
     return d.pick;
 }
@@ -235,6 +240,7 @@ static void br_paint_list(const Br *b, FoCanvas c) {
         if (lit) fo_fill_rect(c, fo_rect(l.x + 1, y, l.w - 2, BR_ROW), 0x3b74dc, 1);
         char s[300];
         snprintf(s, sizeof s, "%s%s", b->e[i].name, b->e[i].dir ? "/" : "");
+        fo_access_name(l.x + 13, y + 11, FO_ACCESS_BUTTON, "");
         fo_draw_text_cut(c, b->e[i].dir ? FO_FONT_UI_BOLD : FO_FONT_UI, s, l.x + 10, y + 15, l.w - 20, lit ? 0xffffff : 0x1d2330, 1);
     }
     if (!b->n) fo_draw_text(c, FO_FONT_SMALL, "Empty folder", l.x + 10, l.y + 18, 0x8a909a, 1);
@@ -247,12 +253,12 @@ static void br_chip(FoCanvas c, FoRect r, const char *s, int on) {
     fo_add_rounded_rect(c, fo_rect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1), r.h / 2);
     fo_stroke_color(c, on ? 0x2c5fbf : 0xb0b5bd, 1);
     fo_stroke_path(c);
+    fo_access_name(r.x + r.w / 2, r.y + r.h / 2, FO_ACCESS_BUTTON, "");
     fo_draw_text(c, FO_FONT_SMALL_BOLD, s, r.x + (r.w - fo_text_width(FO_FONT_SMALL_BOLD, s)) / 2, r.y + r.h / 2 + 4, on ? 0xffffff : 0x1d2330, 1);
 }
 static void br_paint(FoPopupView *v) {
     const Br *b = v->ctx;
     FoCanvas c = v->canvas;
-    fo_cut_text_mute(1);
     fo_fill_rect(c, fo_rect(0, 0, BR_W, BR_H), 0xf2f2f2, 1);
     fo_stroke_color(c, 0xb0b5bd, 1);
     fo_line_width(c, 1);
@@ -260,6 +266,7 @@ static void br_paint(FoPopupView *v) {
     fo_draw_text(c, FO_FONT_UI_BOLD, b->msg, 20, 26, 0x1d2330, 1);
     for (int i = 0; i < b->np; i++) br_chip(c, fo_rect(b->px[i], 40, b->pw[i], 20), b->label[i], !strcmp(b->dir, b->place[i]));
     br_chip(c, fo_rect(20, 70, 26, 22), "\u25c0", 0);
+    fo_access_name(33, 81, FO_ACCESS_BUTTON, "Up One Folder");
     fo_draw_text_cut(c, FO_FONT_UI, b->dir, 54, 86, BR_W - 74, 0x4a5262, 1);
     br_paint_list(b, c);
     if (b->save) {
@@ -271,7 +278,6 @@ static void br_paint(FoPopupView *v) {
     }
     br_chip(c, br_button(0), b->save ? "Save" : "Open", 1);
     br_chip(c, br_button(1), "Cancel", 0);
-    fo_cut_text_mute(0);
 }
 static int br_accept(Br *b, int i) {
     const char *dir = strcmp(b->dir, "/") ? b->dir : "";
@@ -339,7 +345,7 @@ char *fo_path_dialog(const char *msg, const char *name) {
     snprintf(b.name, sizeof b.name, "%s", name ? name : "");
     br_places(&b);
     br_go(&b, LAST[0] ? LAST : home ? home : "/");
-    FoPopupView v = { BR_W, BR_H, NULL, br_event, br_paint, &b, NULL };
+    FoPopupView v = { .w = BR_W, .h = BR_H, .event = br_event, .paint = br_paint, .ctx = &b };
     char *r = run(&v, (FO_STATE.w - BR_W) / 2, (FO_STATE.h - BR_H) / 3) && b.pick ? fo_strdup(b.out) : NULL;
     if (r) snprintf(LAST, sizeof LAST, "%s", b.dir);
     return r;

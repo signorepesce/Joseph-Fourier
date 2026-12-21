@@ -26,6 +26,7 @@ static void frame(FoCanvas c, double w, double h) {
     FO_STATE.nhot = 0;
     FO_STATE.pressed = 0;
     IN.n = 0;
+    fo_cut_text_keep((const int[]){ 1 });
     fo_fill_rect(c, fo_rect(0, 0, w, h), 0xf2f4f7, 1);
     fo_on_draw();
 }
@@ -54,6 +55,7 @@ FO_WEAK int fo_app_menu_checked(int tag) { return 0; }
 FO_WEAK int fo_app_can_quit(void) { return 1; }
 FO_WEAK void fo_app_wakeup(void) { fo_redraw(); }
 FO_WEAK void fo_app_file_dropped(const char *path) {}
+FO_WEAK void fo_app_files_changed(void) { fo_redraw(); }
 
 static int press(FoRect r, int *n) {
     *n = IN.n++;
@@ -86,6 +88,9 @@ int fo_slider(FoRect r, double *v) {
     fo_add_ellipse(CTX, fo_rect(r.x + r.w * *v - 8, y - 8, 16, 16));
     fo_fill_stroke_path(CTX);
     fo_click_zone(r, FO_HK, n, 1);
+    char pct[16];
+    snprintf(pct, sizeof pct, "Slider %.0f%%", *v * 100);
+    fo_access_name(r.x + r.w / 2, y, FO_ACCESS_BUTTON, pct);
     return *v != old;
 }
 static int arrow(FoRect r, const char *glyph) {

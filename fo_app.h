@@ -24,5 +24,6 @@ int fo_app_menu_checked(int tag);
 int fo_app_can_quit(void);
 void fo_app_wakeup(void);
 void fo_app_file_dropped(const char *path);
+void fo_app_files_changed(void);
 void fo_wakeup_from_thread(void);
 double fo_gpu_memory(void);

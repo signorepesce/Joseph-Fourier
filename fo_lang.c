@@ -1,4 +1,4 @@
-#include "fo_lang.h"
+#include "fo_core.h"
 #include "fo_common.h"
 #include <ctype.h>
 #include <strings.h>
@@ -7,7 +7,10 @@
 #include <limits.h>
 #ifdef __clang__
 #pragma clang diagnostic ignored "-Wc23-extensions"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic ignored "-Wpedantic"
 #endif
+#if defined(__has_embed) && !defined(FO_NO_EMBED)
 static const char L_ada[] = {
 #embed "languages/ada.lang"
 };
@@ -51,6 +54,10 @@ static const char L_text[] = {
 #embed "languages/text.lang"
 };
 static const struct { const char *s; size_t n; } BUILTIN[] = { { L_ada, sizeof(L_ada) }, { L_asm, sizeof(L_asm) }, { L_c, sizeof(L_c) }, { L_cmake, sizeof(L_cmake) }, { L_cpp, sizeof(L_cpp) }, { L_fortran, sizeof(L_fortran) }, { L_go, sizeof(L_go) }, { L_latex, sizeof(L_latex) }, { L_make, sizeof(L_make) }, { L_man, sizeof(L_man) }, { L_markdown, sizeof(L_markdown) }, { L_shell, sizeof(L_shell) }, { L_sql, sizeof(L_sql) }, { L_text, sizeof(L_text) } };
+#else
+#define FO_LANG_FILES 1
+static const struct { const char *s; size_t n; } BUILTIN[] = { { "", 0 } };
+#endif
 static FoLang *LANGS;
 static int NLANGS, CAPLANGS;
 static pthread_once_t ONCE = PTHREAD_ONCE_INIT;
@@ -287,12 +294,9 @@ static void parse_defs(const char *text, size_t len, const char *default_id) {
         if (L) lang_set(L, k, v);
     }
 }
-static void load_user_dir(void) {
-    char dir[PATH_MAX];
-    fo_app_support_dir(dir, sizeof(dir));
-    snprintf(dir + strlen(dir), sizeof(dir) - strlen(dir), "/languages");
+static int load_dir(const char *dir) {
     DIR *d = opendir(dir);
-    if (!d) return;
+    if (!d) return 0;
     struct dirent *de;
     while ((de = readdir(d))) {
         size_t n = strlen(de->d_name);
@@ -316,6 +320,20 @@ static void load_user_dir(void) {
         fclose(f);
     }
     closedir(d);
+    return 1;
+}
+static void load_files(void) {
+    char dir[PATH_MAX];
+#ifdef FO_LANG_FILES
+    snprintf(dir, sizeof(dir), "%s", __FILE__);
+    char *slash = strrchr(dir, '/');
+    snprintf(slash ? slash + 1 : dir, 16, "languages");
+    char own[PATH_MAX];
+    if (!fo_resource("languages", own, sizeof(own)) || !load_dir(own)) load_dir(dir);
+#endif
+    fo_app_support_dir(dir, sizeof(dir));
+    snprintf(dir + strlen(dir), sizeof(dir) - strlen(dir), "/languages");
+    load_dir(dir);
 }
 static void init_once(void) {
     CAPLANGS = 256;
@@ -325,7 +343,7 @@ static void init_once(void) {
     LANGS[0].name = fo_strdup("Plain Text");
     NLANGS = 1;
     for (size_t i = 0; i < FO_COUNT_OF(BUILTIN); i++) parse_defs(BUILTIN[i].s, BUILTIN[i].n, NULL);
-    load_user_dir();
+    load_files();
     for (int i = 0; i < NLANGS; i++) {
         FoLang *L = &LANGS[i];
         if (!L->name) L->name = fo_strdup(L->id);

@@ -1,4 +1,73 @@
 #import "fo_menu.h"
+#import <CoreServices/CoreServices.h>
+#import <objc/runtime.h>
+struct FoMacWatch { FSEventStreamRef st; void (*changed)(void *); void *ctx; };
+static void fs_event(ConstFSEventStreamRef st, void *info, size_t n, void *paths, const FSEventStreamEventFlags *fl, const FSEventStreamEventId *ids) {
+    const FoMacWatch *w = info;
+    char **p = paths;
+    int hit = 0;
+    for (size_t i = 0; i < n; i++)
+        hit |= (fl[i] & (kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagMustScanSubDirs)) && !strstr(p[i], "/.git/");
+    if (hit) w->changed(w->ctx);
+}
+FoMacWatch *fo_mac_watch(FoMacWatch *old, const char *root, void (*changed)(void *ctx), void *ctx) {
+    if (old) { FSEventStreamStop(old->st); FSEventStreamInvalidate(old->st); FSEventStreamRelease(old->st); free(old); }
+    NSString *r = root ? @(root) : nil;
+    if (!r) return NULL;
+    FoMacWatch *w = fo_malloc(sizeof *w);
+    FSEventStreamContext cx = { 0, w, NULL, NULL, NULL };
+    *w = (FoMacWatch){ FSEventStreamCreate(NULL, fs_event, &cx, (__bridge CFArrayRef)@[ r ], kFSEventStreamEventIdSinceNow, 0.3, kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer), changed, ctx };
+    if (!w->st) { free(w); return NULL; }
+    FSEventStreamSetDispatchQueue(w->st, dispatch_get_main_queue());
+    FSEventStreamStart(w->st);
+    return w;
+}
+@interface FoAccessElement : NSAccessibilityElement
+@property(copy) void (^press)(void);
+@end
+@implementation FoAccessElement
+- (BOOL)accessibilityPerformPress {
+    if (!self.press) return NO;
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, self.press);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+    return YES;
+}
+- (NSUInteger)hash { return self.accessibilityLabel.hash; }
+- (BOOL)isEqual:(id)o {
+    return [o isKindOfClass:FoAccessElement.class] && [self.accessibilityLabel isEqual:[o accessibilityLabel]] && [self.accessibilityRole isEqual:[o accessibilityRole]] &&
+           NSEqualRects(self.accessibilityFrameInParentSpace, [o accessibilityFrameInParentSpace]);
+}
+@end
+NSArray *fo_mac_access(NSView *v, const FoAccessItem *it, int n, void (^press)(double x, double y)) {
+    static const char KEPT;
+    NSSet *old = objc_getAssociatedObject(v, &KEPT);
+    NSMutableArray *a = [NSMutableArray arrayWithCapacity:(NSUInteger)n];
+    for (int i = 0; i < n; i++) {
+        FoRect r = it[i].r;
+        NSString *s = @(it[i].label);
+        NSRect at = NSMakeRect(r.x, r.y, r.w, r.h);
+        FoAccessElement *e = [FoAccessElement new];
+        e.accessibilityRole = it[i].kind == FO_ACCESS_BUTTON ? NSAccessibilityButtonRole : it[i].kind == FO_ACCESS_FIELD ? NSAccessibilityTextFieldRole : NSAccessibilityStaticTextRole;
+        e.accessibilityLabel = s ? s : @"";
+        if (it[i].kind != FO_ACCESS_BUTTON) e.accessibilityValue = e.accessibilityLabel;
+        e.accessibilityParent = v;
+        e.accessibilityFrameInParentSpace = at;
+        e.accessibilityFrame = [v.window convertRectToScreen:[v convertRect:at toView:nil]];
+        if (it[i].kind != FO_ACCESS_TEXT) e.press = ^{ press(r.x + r.w / 2, r.y + r.h / 2); };
+        FoAccessElement *same = [old member:e];
+        if (same) { same.press = e.press; same.accessibilityFrame = e.accessibilityFrame; }
+        [a addObject:same ? same : e];
+    }
+    objc_setAssociatedObject(v, &KEPT, [NSSet setWithArray:a], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return a;
+}
+id fo_mac_access_hit(NSView *v, NSPoint p) {
+    for (FoAccessElement *e in v.accessibilityChildren.reverseObjectEnumerator) if (NSPointInRect(p, e.accessibilityFrame)) return e;
+    return v;
+}
+void fo_mac_access_changed(NSView *v) {
+    if (NSWorkspace.sharedWorkspace.voiceOverEnabled) NSAccessibilityPostNotification(v, NSAccessibilityLayoutChangedNotification);
+}
 @interface FoPopPanel : NSPanel
 @end
 @implementation FoPopPanel
@@ -70,6 +139,19 @@
 - (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)r actualRange:(NSRangePointer)a { return nil; }
 - (NSUInteger)characterIndexForPoint:(NSPoint)p { return NSNotFound; }
 - (NSRect)firstRectForCharacterRange:(NSRange)r actualRange:(NSRangePointer)a { return [self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]]; }
+- (BOOL)isAccessibilityElement { return YES; }
+- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityGroupRole; }
+- (id)accessibilityHitTest:(NSPoint)p { return fo_mac_access_hit(self, p); }
+- (NSArray *)accessibilityChildren {
+    const FoAccessItem *it;
+    int n = done ? 0 : pv->access(&it);
+    return fo_mac_access(self, it, n, ^(double x, double y) {
+        if (self->done) return;
+        [self send:FO_POPUP_DOWN at:NSMakePoint(x, y)];
+        if (!self->done) [self send:FO_POPUP_UP at:NSMakePoint(x, y)];
+        [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
+    });
+}
 @end
 static NSRect place(NSView *owner, double x, double y, double w, double h) {
     NSPoint p = [owner.window convertPointToScreen:[owner convertPoint:NSMakePoint(x, y) toView:nil]];

@@ -39,6 +39,18 @@ static int g_std[4];
     _canvas = fo_canvas_resize(_canvas, s.width, s.height, self.window ? self.window.backingScaleFactor : 2);
     fo_app_draw(_canvas, s.width, s.height);
     fo_canvas_blit(_canvas, NSGraphicsContext.currentContext.CGContext, s.width, s.height);
+    fo_mac_access_changed(self);
+}
+- (BOOL)isAccessibilityElement { return YES; }
+- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityGroupRole; }
+- (id)accessibilityHitTest:(NSPoint)p { return fo_mac_access_hit(self, p); }
+- (NSArray *)accessibilityChildren {
+    const FoAccessItem *it;
+    int n = fo_access_items(&it);
+    return fo_mac_access(self, it, n, ^(double x, double y) {
+        fo_app_mouse(FO_MOUSE_DOWN, x, y, 1, 0);
+        fo_app_mouse(FO_MOUSE_UP, x, y, 1, 0);
+    });
 }
 - (void)keyDown:(NSEvent *)e {
     if ((e.modifierFlags & NSEventModifierFlagShift) && (e.keyCode == 36 || e.keyCode == 76) && !_marked.length) { fo_app_key_command("insertNewlineShift:"); return; }
@@ -123,7 +135,11 @@ static char *h_save_panel(void *w, const char *name) { return g_win ? fo_path_di
 static int h_alert(void *w, const char *msg, const char *info, const char *b1, const char *b2, const char *b3) { return g_win ? fo_dialog_run(msg, info, b1, b2, b3, NULL, 0) : 0; }
 static int h_menu(void *w, const char *const *items, int n, double x, double y, unsigned char *toggled) { return g_view ? fo_menu_run(items, n, x, y, toggled) : -1; }
 static int h_popup(void *w, double x, double y, FoPopupView *v) { return g_view ? fo_mac_popup(g_view, x, y, v) : 0; }
-static void h_watch(void *w, const char *root) {}
+static void files_changed(void *ctx) { fo_app_files_changed(); }
+static void h_watch(void *w, const char *root) {
+    static FoMacWatch *watch;
+    watch = fo_mac_watch(watch, root, files_changed, NULL);
+}
 static int h_trash(void *w, const char *path) {
     return [NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:@(path)] resultingItemURL:nil error:nil] ? 0 : -1;
 }
@@ -136,8 +152,23 @@ static int h_resource(void *w, const char *name, char *out, size_t cap) {
     snprintf(out, cap, "%s", p.fileSystemRepresentation);
     return 1;
 }
-static void h_set_key(void *w, int tag, const char *key, int mods) {}
-static void h_new_window(void *w) {}
+static NSEventModifierFlags ns_mods(int m) {
+    return ((m & FO_KEY_CMD) ? NSEventModifierFlagCommand : 0) | ((m & FO_KEY_SHIFT) ? NSEventModifierFlagShift : 0) |
+           ((m & FO_KEY_ALT) ? NSEventModifierFlagOption : 0) | ((m & FO_KEY_CTRL) ? NSEventModifierFlagControl : 0);
+}
+static void h_set_key(void *w, int tag, const char *key, int mods) {
+    for (NSMenuItem *top in NSApp.mainMenu.itemArray) {
+        NSMenuItem *it = [top.submenu itemWithTag:tag];
+        if (!it || !tag) continue;
+        it.keyEquivalent = @(key ? key : "");
+        it.keyEquivalentModifierMask = ns_mods(mods);
+    }
+}
+static void h_new_window(void *w) {
+    NSWorkspaceOpenConfiguration *c = [NSWorkspaceOpenConfiguration configuration];
+    c.createsNewApplicationInstance = YES;
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:NSBundle.mainBundle.bundleURL configuration:c completionHandler:nil];
+}
 static void h_open_path(void *w, const char *path) { [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@(path)]]; }
 static int h_clipboard_image(void *w, const char *png_out) {
     NSPasteboard *pb = NSPasteboard.generalPasteboard;
@@ -168,10 +199,6 @@ static atomic_int g_wake;
 static void wake_cb(void *ctx) { atomic_store(&g_wake, 0); fo_app_wakeup(); [g_view setNeedsDisplay:YES]; }
 double fo_gpu_memory(void) { id<MTLDevice> d = MTLCreateSystemDefaultDevice(); return d ? (double)d.recommendedMaxWorkingSetSize : 0; }
 void fo_wakeup_from_thread(void) { if (!atomic_exchange(&g_wake, 1)) dispatch_async_f(dispatch_get_main_queue(), NULL, wake_cb); }
-static NSEventModifierFlags ns_mods(int m) {
-    return ((m & FO_KEY_CMD) ? NSEventModifierFlagCommand : 0) | ((m & FO_KEY_SHIFT) ? NSEventModifierFlagShift : 0) |
-           ((m & FO_KEY_ALT) ? NSEventModifierFlagOption : 0) | ((m & FO_KEY_CTRL) ? NSEventModifierFlagControl : 0);
-}
 static NSMenu *submenu(NSMenu *bar, NSString *title) {
     NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
     NSMenu *m = [[NSMenu alloc] initWithTitle:title];

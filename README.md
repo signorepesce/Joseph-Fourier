@@ -2,6 +2,15 @@
 
 Every framework command, one line each.
 
+## Build
+
+Compile every `.c` file of this folder with the shell of the system. Here the framework is in `fourier/` next to your `app.c`, and `APP_NAME` is the window's name.
+
+- Mac: `clang -fobjc-arc -O2 -Ifourier -DAPP_NAME='"My App"' app.c fourier/*.c fourier/macos/*.c fourier/macos/*.m -framework Cocoa -framework CoreServices -framework ImageIO -framework Metal -o app`
+- Linux: `cc -std=c11 -O2 -Ifourier -DAPP_NAME='"My App"' app.c fourier/*.c fourier/linux/*.c -lm -lpthread -o app`. It needs an X server (or XWayland) and the DejaVu fonts, no libraries.
+- `tests/run` — the tests, without a screen on the Mac. On Linux it also opens windows in Xvfb and clicks them.
+- `podman build -t fourier-test tests` — once, and `tests/run` on the Mac runs the Linux tests too.
+
 ## fourier.h — the simple layer
 
 - `fo_on_start()` — yours, optional: runs once before the first frame.
@@ -31,7 +40,8 @@ Every framework command, one line each.
 - `fo_app_menu_checked(tag)` — 1 if the item shows a tick.
 - `fo_app_can_quit()` — 1 if the app may quit now.
 - `fo_app_wakeup()` — on the main thread, after `fo_wakeup_from_thread()`.
-- `fo_app_file_dropped(path)` — a file was dropped on the window.
+- `fo_app_file_dropped(path)` — a file was dropped on the window. Mac only.
+- `fo_app_files_changed()` — something was made, renamed or deleted under `fo_watch_folder`.
 - `FO_APP_SIZE[2]` — the window's first width and height. 1280 × 820 if the app does not set it.
 - `fo_app_headless(argc, argv)` — 0 or more runs without a window and exits with that code. -1 opens the window.
 - `fo_wakeup_from_thread()` — from any thread: calls `fo_app_wakeup` on the main thread.
@@ -54,7 +64,7 @@ Every framework command, one line each.
 - `fo_fill_path(c)`, `fo_stroke_path(c)`, `fo_fill_stroke_path(c)` — paint the path.
 - `fo_fill_ellipse(c, r)`, `fo_stroke_ellipse(c, r)`, `fo_stroke_rect(c, r)` — one shape at once.
 - `fo_gradient_rect(c, r, FO_GRADIENT2(top, bottom))`, `fo_gradient_fill(c, r, …)` — a top-to-bottom gradient in r, or in the path.
-- `fo_image_load(path, max_px)` — a picture from a file (PNG and icns read in C, other formats by the system). max_px 0 keeps its full size.
+- `fo_image_load(path, max_px)` — a picture from a file (PNG, icns and JPEG on every system, other formats on the Mac). max_px 0 keeps its full size.
 - `fo_image_width`, `fo_image_height`, `fo_image_crop(im, r)`, `fo_image_free(im)`.
 - `fo_image_save_png(im, path)` — writes a PNG, in C.
 - `fo_draw_image(c, im, r)` — draws a picture into r.
@@ -99,7 +109,7 @@ Every framework command, one line each.
 - `fo_lang_count()`, `fo_lang_get(id)`, `fo_lang_label(id)` — the languages.
 - `fo_lang_by_id("c")`, `fo_lang_from_name("a.c")`, `fo_lang_detect(name, head, n)` — find a language.
 - `fo_lang_keyword_class(L, s, n)`, `fo_lang_is_header(L, name)`, `fo_lang_snippet(L, trigger, n)`, `fo_lang_shebang_command(head, n, out, cap)`.
-- New languages: put a `.lang` file in `languages/`, or in the app's support folder under `languages/`.
+- New languages: put a `.lang` file in `languages/`, or in the app's support folder under `languages/`. A compiler without `#embed` reads them from `languages/` when the app runs.
 
 ## Clicks
 
@@ -109,6 +119,7 @@ Every framework command, one line each.
 - `fo_handle_click(id, arg)` — passes on a click on a framework widget (`FO_ZONE_*`). Returns 1 if it was one.
 - `fo_selection_begin/move/clear/hit/active/contains/find/text/draw` — selecting the text of the page with the mouse.
 - `fo_tooltip(c)` — draws the hover tooltip.
+- `fo_access_name(x, y, FO_ACCESS_BUTTON, "Play")` — what VoiceOver says for the zone at x, y, if it has no text of its own. Mac only.
 
 ## Buttons and controls
 
@@ -202,7 +213,7 @@ Every framework command, one line each.
 
 - `fo_platform_bind(&platform, w)` — the shell's functions.
 - `fo_redraw()`, `fo_redraw_rect(x, y, w, h)` — draw again soon.
-- `fo_window_title(t)`, `fo_window_new()`, `fo_window_close()`.
+- `fo_window_title(t)`, `fo_window_close()`. `fo_window_new()` starts the app once more.
 - `fo_popup_menu(items, n, x, y)` — a menu: `-` separator, `!x` greyed out, `>Title` … `<` submenu, `~x` / `~✓ x` an option that stays open. Returns the action picked, or -1.
 - `fo_menu_toggled(i)` — 1 if option i was ticked or unticked.
 - `fo_alert(msg, info, b1, b2, b3)` — an alert. Returns the button pressed.
@@ -210,7 +221,7 @@ Every framework command, one line each.
 - `fo_open_panel()`, `fo_save_panel(name)` — a folder browser to choose a file or folder, or where to save.
 - `fo_clipboard_set(s, n)`, `fo_clipboard_get(&n)`, `fo_clipboard_image(png_out)`, `fo_clipboard_set_image(path)`.
 - `fo_open_file(path)`, `fo_reveal_in_finder(path)`, `fo_move_to_trash(path)`, `fo_watch_folder(root)`.
-- `fo_resource(name, out, cap)` — the path of a file in the app bundle.
+- `fo_resource(name, out, cap)` — the path of a file in the app bundle, or in `share` next to the program on Linux.
 - `fo_set_shortcut(tag, key, mods)` — a menu item's key.
 
 ## JSON and helpers

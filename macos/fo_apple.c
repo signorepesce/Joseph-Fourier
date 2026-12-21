@@ -24,6 +24,7 @@ static CGImageRef decode(const char *path, int max_px) {
     if (u) CFRelease(u);
     if (!src) return NULL;
     CGImageRef im = NULL;
+    if (max_px <= 0 && CGImageSourceGetCount(src) == 1) max_px = 1 << 16;
     if (max_px > 0 && CGImageSourceGetCount(src) > 0) {
         CFNumberRef mx = CFNumberCreate(NULL, kCFNumberIntType, &max_px);
         const void *k[] = { kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceThumbnailMaxPixelSize };

@@ -25,6 +25,7 @@ struct FoImageData { int w, h; uint8_t *px; FoImage scaled; };
 FoImage fo_image_new(int w, int h);
 FoImage fo_image_scaled(FoImage im, int w, int h);
 FoImage fo_png_decode(const uint8_t *d, size_t n);
+FoImage fo_jpeg_decode(const uint8_t *d, size_t n);
 FoImage fo_image_decode_platform(const char *path, int max_px);
 void fo_poly_point(FoPoly *p, double x, double y);
 void fo_poly_ring(FoPoly *p, int closed);

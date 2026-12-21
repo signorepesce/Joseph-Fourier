@@ -37,6 +37,7 @@ void fo_close_button(FoCanvas c, FoRect cr, int show, int id, int arg) {
         fo_stroke_path(c);
     }
     fo_click_zone(cr, id, arg, 1);
+    fo_access_name(cr.x + cr.w / 2, cr.y + cr.h / 2, FO_ACCESS_BUTTON, "Close");
 }
 void fo_tabs(FoCanvas c, FoRect r, FoRect bg, int n, int cur, int other, int keep, FoTabName name, int hot_tab, int hot_close) {
     if (r.h <= 0 || r.w <= 0) return;
@@ -123,6 +124,7 @@ void fo_panel_fold_button(FoCanvas c, FoRect br, int right, int id, int arg) {
 }
 void fo_checkbox(FoCanvas c, double x, double y, int on) {
     FoRect b = fo_rect(x, y, 13, 13);
+    fo_access_name(x + 6, y + 6, FO_ACCESS_BUTTON, on ? "on" : "off");
     fo_add_rounded_rect(c, b, 3);
     if (on) fo_gradient_fill(c, b, FO_GRADIENT2(0x6c9ff0, 0x2f66d2));
     else fo_gradient_fill(c, b, FO_GRADIENT2(0xffffff, 0xe6e6e6));
@@ -192,6 +194,7 @@ double fo_pill(FoCanvas c, double x, double y, const char *label, int on, int id
     fo_stroke_path(c);
     fo_draw_text_cut(c, FO_FONT_SMALL_BOLD, label, x + 9, y + 14, w - 16, on ? 0xffffff : 0x3b4352, 1);
     fo_click_zone(r, id, arg, 1);
+    if (on) fo_access_name(x + w / 2, y + 10, FO_ACCESS_BUTTON, "on");
     return x + w + 6;
 }
 double fo_badge(FoCanvas c, const char *s, double x, double y, double maxw, uint32_t bg, uint32_t fg, uint32_t bd, int bold) {
@@ -302,6 +305,7 @@ double fo_text_field(FoCanvas c, FoRect r, const FoTextEdit *e, const char *plac
     fo_stroke_path(c);
     fo_line_width(c, 1);
     fo_click_zone(r, id, 0, 1);
+    fo_access_name(r.x + r.w / 2, r.y + r.h / 2, FO_ACCESS_FIELD, "");
     double tx = r.x + 8 - field_off(r, e), base = r.y + r.h / 2 + 5;
     fo_save(c);
     fo_clip(c, fo_rect(r.x + 3, r.y, r.w - 6, r.h));
@@ -358,6 +362,7 @@ int fo_text_area_lines(const FoTextEdit *e, const char *marked, double w) {
 }
 void fo_text_area(FoCanvas c, FoRect r, const FoTextEdit *e, const char *marked, const char *placeholder, int focused, int maxl, int id, double caret[3]) {
     fo_click_zone(r, id, 0, 1);
+    fo_access_name(r.x + r.w / 2, r.y + r.h / 2, FO_ACCESS_FIELD, "");
     size_t ml = marked ? strlen(marked) : 0, n;
     char *t = area_text(e, marked, &n);
     double x = r.x + 14, ty = r.y + 10;

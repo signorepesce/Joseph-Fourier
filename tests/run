@@ -1,0 +1,14 @@
+#!/bin/sh
+cd "$(dirname "$0")/.." || exit 1
+D=$(mktemp -d)
+trap 'rm -rf "$D"' EXIT
+CC=${CC:-cc}
+LIBS="-lm -lpthread" SYSTEM="$D/none.c"
+[ "$(uname -s)" = Darwin ] && SYSTEM=macos/fo_apple.c LIBS="-framework CoreGraphics -framework ImageIO -framework CoreFoundation"
+echo '#include "fo_canvas_impl.h"
+FoImage fo_image_decode_platform(const char *path, int max_px) { return NULL; }' > "$D/none.c"
+ls ./*.c tests/core.c $SYSTEM | xargs -P 6 -I{} sh -c "$CC -std=c11 -g -O1 $FLAGS -I. -c {} -o $D/\$(basename {}).o" || exit 1
+$CC $FLAGS "$D"/*.o -o "$D/core" $LIBS || exit 1
+"$D/core" "$D" || exit 1
+[ "$(uname -s)" = Darwin ] || { ./tests/linux.sh; exit $?; }
+command -v podman >/dev/null && podman image exists fourier-test 2>/dev/null && podman run --rm -v "$PWD":/fourier:ro fourier-test /fourier/tests/linux.sh

@@ -1,20 +1,24 @@
 #include "fo_app.h"
 #include "fo_canvas_impl.h"
+#include "fo_files.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <poll.h>
 #include <unistd.h>
 #include <fcntl.h>
-#include <pthread.h>
-#include <sys/wait.h>
-static int X = -1, WAKE[2] = { -1, -1 }, DIRTY = 1, QUIT, MINKC, MAXKC, KPK, DEAD, DEPTH = 24;
-static uint32_t ROOT, VISUAL, WIN, GC, RID, RMASK, MAXREQ, SEQ, *KS, A_PROTO, A_DELETE, A_UTF8, A_CLIP, A_PROP, A_NAME, A_TARGETS;
-static uint8_t QUEUE[64][32];
+#include <sys/ipc.h>
+#include <sys/shm.h>
+enum { SEG = 20, BAR_H = 26 };
+typedef struct { int w, h, id; uint32_t seg, *px; } Surf;
+static int X = -1, WAKE[2] = { -1, -1 }, WATCH = -1, DIRTY = 1, FULL = 1, QUIT, MINKC, MAXKC, KPK, DEAD, DEPTH = 24, SHM, BIG;
+static uint32_t ROOT, VISUAL, WIN, GC, RID, RMASK, MAXREQ, SEQ, ERR = 1 << 16, *KS, A_PROTO, A_DELETE, A_UTF8, A_CLIP, A_PROP, A_NAME, A_TARGETS, A_PNG, A_INCR, CLIPT;
+static uint8_t QUEUE[65][32];
 static int NQ, W = 1280, H = 820;
 static uint32_t SW = 1920, SH = 1080, POP;
-static double SCALE = 1;
+static double SCALE = 1, BAR;
+static Surf MAIN, POPS;
 static FoCanvas CV;
-static char *CLIP;
+static uint8_t *CLIP;
 static size_t CLIPN;
 static void wr(const void *p, size_t n) {
     const uint8_t *b = p;
@@ -25,36 +29,63 @@ static int rd(void *p, size_t n) {
     while (n) { ssize_t k = read(X, b, n); if (k <= 0) { QUIT = 1; return 0; } b += k; n -= (size_t)k; }
     return 1;
 }
-static void req(const uint8_t *h, size_t hn, const void *d, size_t dn) {
-    static const uint8_t pad[4] = { 0 };
-    wr(h, hn);
-    if (dn) wr(d, dn);
-    if ((hn + dn) & 3) wr(pad, 4 - ((hn + dn) & 3));
-    SEQ++;
-}
 static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void put32(uint8_t *p, uint32_t v) { put16(p, v & 0xffff); put16(p + 2, v >> 16); }
 static unsigned get16(const uint8_t *p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }
 static uint32_t get32(const uint8_t *p) { return get16(p) | (uint32_t)get16(p + 2) << 16; }
+static void req(const uint8_t *h, size_t hn, const void *d, size_t dn) {
+    static const uint8_t pad[4] = { 0 };
+    uint8_t b[64];
+    size_t words = (hn + dn + 3) / 4, big = words > 0xffff ? 4 : 0;
+    if (words + 1 > MAXREQ && MAXREQ) return;
+    memcpy(b, h, 4);
+    memcpy(b + 4 + big, h + 4, hn - 4);
+    put16(b + 2, big ? 0 : (unsigned)words);
+    if (big) put32(b + 4, (uint32_t)words + 1);
+    wr(b, hn + big);
+    if (dn) wr(d, dn);
+    if ((hn + dn) & 3) wr(pad, 4 - ((hn + dn) & 3));
+    SEQ++;
+}
+static void keep(const uint8_t *e) { if (NQ < (int)FO_COUNT_OF(QUEUE) - 1) memcpy(QUEUE[NQ++], e, 32); }
 static uint8_t *reply(void) {
     uint8_t h[32];
     for (;;) {
         if (!rd(h, 32)) return NULL;
+        int mine = get16(h + 2) == (SEQ & 0xffff);
         if (h[0] == 1) {
             uint32_t extra = get32(h + 4) * 4;
-            uint8_t *r = fo_malloc(32 + extra);
+            uint8_t *r = fo_malloc(32 + (size_t)extra);
             memcpy(r, h, 32);
             if (extra && !rd(r + 32, extra)) { free(r); return NULL; }
-            return r;
-        }
-        if (h[0] == 0) return NULL;
-        if (NQ < (int)FO_COUNT_OF(QUEUE)) memcpy(QUEUE[NQ++], h, 32);
+            if (mine) return r;
+            free(r);
+        } else if (h[0] == 0) {
+            ERR = get16(h + 2);
+            if (mine) return NULL;
+        } else keep(h);
     }
+}
+static int accepted(void) {
+    uint32_t s = SEQ & 0xffff;
+    uint8_t h[4] = { 43, 0 };
+    ERR = 1 << 16;
+    req(h, 4, NULL, 0);
+    free(reply());
+    return ERR != s && !QUIT;
+}
+static int extension(const char *name) {
+    uint8_t h[8] = { 98, 0 };
+    put16(h + 4, (unsigned)strlen(name));
+    req(h, 8, name, strlen(name));
+    uint8_t *r = reply();
+    int op = r && r[8] ? r[9] : 0;
+    free(r);
+    return op;
 }
 static uint32_t atom(const char *name) {
     uint8_t h[8] = { 16, 0 };
     size_t n = strlen(name);
-    put16(h + 2, (unsigned)(2 + (n + 3) / 4));
     put16(h + 4, (unsigned)n);
     req(h, 8, name, n);
     uint8_t *r = reply();
@@ -65,7 +96,6 @@ static uint32_t atom(const char *name) {
 static void prop(uint32_t win, uint32_t p, uint32_t type, int fmt, const void *d, size_t n) {
     uint8_t h[24] = { 18, 0 };
     size_t bytes = n * (size_t)fmt / 8;
-    put16(h + 2, (unsigned)(6 + (bytes + 3) / 4));
     put32(h + 4, win); put32(h + 8, p); put32(h + 12, type);
     h[16] = (uint8_t)fmt;
     put32(h + 20, (uint32_t)n);
@@ -137,7 +167,7 @@ static int setup(void) {
     return 1;
 }
 static void keymap(void) {
-    uint8_t h[8] = { 101, 0, 2, 0 };
+    uint8_t h[8] = { 101, 0 };
     h[4] = (uint8_t)MINKC;
     h[5] = (uint8_t)(MAXKC - MINKC + 1);
     req(h, 8, NULL, 0);
@@ -149,57 +179,149 @@ static void keymap(void) {
     for (size_t i = 0; i < n; i++) KS[i] = get32(r + 32 + 4 * i);
     free(r);
 }
+static void extensions(void) {
+    BIG = extension("BIG-REQUESTS");
+    uint8_t b[4] = { (uint8_t)BIG, 0 };
+    if (BIG) {
+        req(b, 4, NULL, 0);
+        uint8_t *r = reply();
+        if (r) MAXREQ = get32(r + 8);
+        free(r);
+    }
+    SHM = extension("MIT-SHM");
+}
+static void title(const char *s) {
+    prop(WIN, 39, A_UTF8, 8, s, strlen(s));
+    prop(WIN, A_NAME, A_UTF8, 8, s, strlen(s));
+}
 static void make_window(void) {
     uint8_t h[40] = { 1, 0 };
     WIN = RID | 1;
     GC = RID | 2;
-    put16(h + 2, 10);
     put32(h + 4, WIN); put32(h + 8, ROOT);
     put16(h + 16, (unsigned)W); put16(h + 18, (unsigned)H); put16(h + 22, 1);
     put32(h + 24, 0); put32(h + 28, 0x2 | 0x800);
     put32(h + 32, 0xebebeb);
-    put32(h + 36, 1u | 2u | 4u | 8u | 0x40u | 0x8000u | 0x20000u);
+    put32(h + 36, 1u | 4u | 8u | 0x40u | 0x8000u | 0x20000u | 0x400000u);
     req(h, 40, NULL, 0);
-    uint8_t g[16] = { 55, 0, 4, 0 };
+    uint8_t g[16] = { 55, 0 };
     put32(g + 4, GC); put32(g + 8, WIN);
     req(g, 16, NULL, 0);
     A_PROTO = atom("WM_PROTOCOLS"); A_DELETE = atom("WM_DELETE_WINDOW"); A_UTF8 = atom("UTF8_STRING");
     A_CLIP = atom("CLIPBOARD"); A_PROP = atom("FO_SELECTION"); A_NAME = atom("_NET_WM_NAME"); A_TARGETS = atom("TARGETS");
+    A_PNG = atom("image/png"); A_INCR = atom("INCR");
     prop(WIN, A_PROTO, 4, 32, &A_DELETE, 1);
-    prop(WIN, A_NAME, A_UTF8, 8, APP_NAME, strlen(APP_NAME));
-    uint8_t m[8] = { 8, 0, 2, 0 };
+    title(APP_NAME);
+    prop(WIN, 67, 31, 8, APP_NAME "\0" APP_NAME, 2 * sizeof(APP_NAME));
+    uint8_t m[8] = { 8, 0 };
     put32(m + 4, WIN);
     req(m, 8, NULL, 0);
 }
-static void put_pixels(uint32_t win, const uint8_t *px, int pw, int ph, size_t stride) {
-    int rows = FO_MAX(1, (int)((MAXREQ * 4 - 28) / ((size_t)pw * 4)));
-    uint8_t *buf = fo_malloc((size_t)pw * 4 * (size_t)rows);
-    for (int y = 0; y < ph; y += rows) {
-        int n = FO_MIN(rows, ph - y);
-        for (int r = 0; r < n; r++)
-            for (int x = 0; x < pw; x++) {
-                const uint8_t *s = px + (size_t)(y + r) * stride + (size_t)x * 4;
-                uint8_t *o = buf + ((size_t)r * (size_t)pw + (size_t)x) * 4;
-                o[0] = s[2]; o[1] = s[1]; o[2] = s[0]; o[3] = 0;
-            }
-        uint8_t h[24] = { 72, 2 };
-        put16(h + 2, (unsigned)(6 + (size_t)pw * (size_t)n));
-        put32(h + 4, win); put32(h + 8, GC);
-        put16(h + 12, (unsigned)pw); put16(h + 14, (unsigned)n); put16(h + 18, (unsigned)y);
-        h[21] = (uint8_t)DEPTH;
-        req(h, 24, buf, (size_t)pw * 4 * (size_t)n);
+static void surf_free(Surf *s) {
+    if (s->seg) {
+        uint8_t h[8] = { (uint8_t)SHM, 2 };
+        put32(h + 4, s->seg);
+        req(h, 8, NULL, 0);
+        shmdt(s->px);
+    } else free(s->px);
+    *s = (Surf){ 0 };
+}
+static int surf_size(Surf *s, uint32_t seg, int w, int h) {
+    if (s->px && s->w == w && s->h == h) return 0;
+    surf_free(s);
+    size_t n = (size_t)w * (size_t)h * 4;
+    *s = (Surf){ w, h, SHM ? shmget(IPC_PRIVATE, n, IPC_CREAT | 0600) : -1, 0, NULL };
+    void *m = s->id >= 0 ? shmat(s->id, NULL, 0) : (void *)-1;
+    if (m != (void *)-1) {
+        uint8_t a[16] = { (uint8_t)SHM, 1 };
+        put32(a + 4, seg); put32(a + 8, (uint32_t)s->id);
+        req(a, 16, NULL, 0);
+        if (accepted()) { s->seg = seg; s->px = m; }
+        else { shmdt(m); SHM = 0; }
+    }
+    if (s->id >= 0) shmctl(s->id, IPC_RMID, NULL);
+    if (!s->px) s->px = fo_malloc(n);
+    return 1;
+}
+static void send_rect(const Surf *s, uint32_t win, int x, int y, int w, int h) {
+    if (s->seg) {
+        uint8_t q[40] = { (uint8_t)SHM, 3 };
+        put32(q + 4, win); put32(q + 8, GC);
+        put16(q + 12, (unsigned)s->w); put16(q + 14, (unsigned)s->h); put16(q + 16, (unsigned)x); put16(q + 18, (unsigned)y);
+        put16(q + 20, (unsigned)w); put16(q + 22, (unsigned)h); put16(q + 24, (unsigned)x); put16(q + 26, (unsigned)y);
+        q[28] = (uint8_t)DEPTH; q[29] = 2;
+        put32(q + 32, s->seg);
+        req(q, 40, NULL, 0);
+        accepted();
+        return;
+    }
+    int rows = FO_MAX(1, (int)FO_MIN((size_t)h, ((size_t)MAXREQ * 4 - 32) / ((size_t)w * 4)));
+    uint32_t *buf = fo_malloc((size_t)w * 4 * (size_t)rows);
+    for (int r = 0; r < h; r += rows) {
+        int n = FO_MIN(rows, h - r);
+        for (int i = 0; i < n; i++) memcpy(buf + (size_t)i * (size_t)w, s->px + (size_t)(y + r + i) * (size_t)s->w + x, (size_t)w * 4);
+        uint8_t q[24] = { 72, 2 };
+        put32(q + 4, win); put32(q + 8, GC);
+        put16(q + 12, (unsigned)w); put16(q + 14, (unsigned)n); put16(q + 16, (unsigned)x); put16(q + 18, (unsigned)(y + r));
+        q[21] = (uint8_t)DEPTH;
+        req(q, 24, buf, (size_t)w * 4 * (size_t)n);
     }
     free(buf);
 }
+static void present(Surf *s, uint32_t seg, uint32_t win, int all, const uint8_t *px, int w, int h, size_t stride) {
+    int x0 = w, y0 = h, x1 = -1, y1 = -1;
+    all |= surf_size(s, seg, w, h);
+    for (int y = 0; y < h; y++) {
+        const uint8_t *p = px + (size_t)y * stride;
+        uint32_t *o = s->px + (size_t)y * (size_t)w;
+        int a = w, b = -1;
+        for (int x = 0; x < w; x++, p += 4) {
+            uint32_t v = (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+            if (o[x] == v) continue;
+            o[x] = v;
+            if (a == w) a = x;
+            b = x;
+        }
+        if (b < 0) continue;
+        x0 = FO_MIN(x0, a); x1 = FO_MAX(x1, b);
+        y0 = FO_MIN(y0, y); y1 = y;
+    }
+    if (all) send_rect(s, win, 0, 0, w, h);
+    else if (x1 >= 0) send_rect(s, win, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+}
+static int bar_menu(double at, double *x) {
+    double pos = 8;
+    for (int i = 0; BAR && i < FO_APP_MENU_COUNT; i++) {
+        if (i && !strcmp(FO_APP_MENUS[i].menu, FO_APP_MENUS[i - 1].menu)) continue;
+        double w = fo_text_width(FO_FONT_UI, FO_APP_MENUS[i].menu) + 20;
+        if (at >= pos && at < pos + w) { *x = pos; return i; }
+        pos += w;
+    }
+    return -1;
+}
+static void bar_draw(FoCanvas c, double w) {
+    fo_fill_rect(c, fo_rect(0, 0, w, BAR), 0xf0f0f0, 1);
+    fo_horizontal_line(c, 0, w, BAR - 1, 0xc4c8ce, 1);
+    double x = 8;
+    for (int i = 0; i < FO_APP_MENU_COUNT; i++) {
+        if (i && !strcmp(FO_APP_MENUS[i].menu, FO_APP_MENUS[i - 1].menu)) continue;
+        x += fo_draw_text(c, FO_FONT_UI, FO_APP_MENUS[i].menu, x + 10, 17, 0x1d2330, 1) + 20;
+    }
+}
 static void draw(void) {
-    CV = fo_canvas_resize(CV, W / SCALE, H / SCALE, SCALE);
+    double w = W / SCALE, h = H / SCALE;
+    CV = fo_canvas_resize(CV, w, h, SCALE);
     if (!CV) return;
-    DIRTY = 0;
-    fo_app_draw(CV, W / SCALE, H / SCALE);
+    int all = FULL;
+    DIRTY = FULL = 0;
+    fo_save(CV);
+    if (BAR) { bar_draw(CV, w); fo_translate(CV, 0, BAR); fo_clip(CV, fo_rect(0, 0, w, h - BAR)); }
+    fo_app_draw(CV, w, h - BAR);
+    fo_restore(CV);
     int pw, ph;
     size_t stride;
     const uint8_t *px = fo_canvas_pixels(CV, &stride, &pw, &ph);
-    put_pixels(WIN, px, pw, ph, stride);
+    present(&MAIN, RID | SEG, WIN, all, px, pw, ph, stride);
 }
 static uint32_t keysym(int kc, int shift) {
     if (!KS || kc < MINKC || kc > MAXKC) return 0;
@@ -232,7 +354,6 @@ static uint32_t compose(int dead, uint32_t u) {
     for (size_t i = 0; i < FO_COUNT_OF(T); i++) if (T[i][0] == u && T[i][dead]) return T[i][dead];
     return u;
 }
-static double POPT;
 static int CUR = -1, POPDONE;
 static FoPopupView *POPV;
 static void set_cursor(int k) {
@@ -240,7 +361,7 @@ static void set_cursor(int k) {
     static int made[5], font;
     if (k == CUR || k < 0 || k > 4) return;
     if (!font) {
-        uint8_t h[20] = { 45, 0, 5, 0 };
+        uint8_t h[20] = { 45, 0 };
         put32(h + 4, RID | 9);
         put16(h + 8, 6);
         memcpy(h + 12, "cursor", 6);
@@ -248,20 +369,20 @@ static void set_cursor(int k) {
         font = 1;
     }
     if (!made[k]) {
-        uint8_t g[32] = { 94, 0, 8, 0 };
+        uint8_t g[32] = { 94, 0 };
         put32(g + 4, RID | (uint32_t)(10 + k)); put32(g + 8, RID | 9); put32(g + 12, RID | 9);
         put16(g + 16, GLYPH[k]); put16(g + 18, GLYPH[k] + 1u); put16(g + 26, 0xffff); put16(g + 28, 0xffff); put16(g + 30, 0xffff);
         req(g, 32, NULL, 0);
         made[k] = 1;
     }
-    uint8_t c[16] = { 2, 0, 4, 0 };
+    uint8_t c[16] = { 2, 0 };
     put32(c + 4, WIN); put32(c + 8, 0x4000); put32(c + 12, RID | (uint32_t)(10 + k));
     req(c, 16, NULL, 0);
     CUR = k;
 }
 static void pop_open(double x, double y, double w, double h) {
-    uint8_t t[16] = { 40, 0, 4, 0 };
-    put32(t + 4, WIN); put32(t + 8, ROOT); put16(t + 12, (unsigned)(int)(x * SCALE)); put16(t + 14, (unsigned)(int)(y * SCALE));
+    uint8_t t[16] = { 40, 0 };
+    put32(t + 4, WIN); put32(t + 8, ROOT); put16(t + 12, (unsigned)(int)(x * SCALE)); put16(t + 14, (unsigned)(int)((y + BAR) * SCALE));
     req(t, 16, NULL, 0);
     uint8_t *r = reply();
     int rx = r ? (int16_t)get16(r + 12) : 0, ry = r ? (int16_t)get16(r + 14) : 0, pw = (int)lround(w * SCALE), ph = (int)lround(h * SCALE);
@@ -269,50 +390,68 @@ static void pop_open(double x, double y, double w, double h) {
     rx = FO_MAX(0, FO_MIN(rx, (int)SW - pw));
     ry = FO_MAX(0, FO_MIN(ry, (int)SH - ph));
     POP = RID | 3;
-    uint8_t c[44] = { 1, 0, 11, 0 };
+    uint8_t c[44] = { 1, 0 };
     put32(c + 4, POP); put32(c + 8, ROOT); put16(c + 12, (unsigned)rx); put16(c + 14, (unsigned)ry); put16(c + 16, (unsigned)pw); put16(c + 18, (unsigned)ph); put16(c + 22, 1);
     put32(c + 28, 0x2 | 0x200 | 0x800); put32(c + 32, 0xf6f6f6); put32(c + 36, 1); put32(c + 40, 4u | 8u | 0x40u | 0x8000u);
     req(c, 44, NULL, 0);
-    uint8_t m[8] = { 8, 0, 2, 0 };
+    uint8_t m[8] = { 8, 0 };
     put32(m + 4, POP);
     req(m, 8, NULL, 0);
-    uint8_t g[24] = { 26, 0, 6, 0 };
+    uint8_t g[24] = { 26, 0 };
     put32(g + 4, POP); put16(g + 8, 0x4c); g[10] = 1; g[11] = 1;
     req(g, 24, NULL, 0);
     free(reply());
-    POPT = fo_now_ms();
 }
 static void pop_close(void) {
-    uint8_t u[8] = { 27, 0, 2, 0 }, d[8] = { 4, 0, 2, 0 };
+    uint8_t u[8] = { 27, 0 }, d[8] = { 4, 0, 2, 0 };
     req(u, 8, NULL, 0);
     put32(d + 4, POP);
     req(d, 8, NULL, 0);
+    surf_free(&POPS);
     DIRTY = 1;
 }
-static void xdg_open(const char *path) {
-    pid_t p = fork();
-    if (p == 0) {
-        if (fork() == 0) { execlp("xdg-open", "xdg-open", path, (char *)NULL); _exit(127); }
-        _exit(0);
-    }
-    if (p > 0) waitpid(p, NULL, 0);
-}
-static void h_open_path(void *w, const char *path) { if (path && *path) xdg_open(path); }
+static void h_open_path(void *w, const char *path) { if (path && *path) fo_linux_run("xdg-open", path); }
 static void h_reveal(void *w, const char *path) {
     char dir[1024];
     snprintf(dir, sizeof(dir), "%s", path ? path : "");
     char *slash = strrchr(dir, '/');
     if (slash && slash != dir) *slash = 0;
-    if (*dir) xdg_open(dir);
+    if (*dir) fo_linux_run("xdg-open", dir);
 }
 static int mods(unsigned st) { return (st & 1 ? FO_KEY_SHIFT : 0) | (st & 4 ? FO_KEY_CMD : 0) | (st & 8 ? FO_KEY_ALT : 0); }
+static struct { int tag, mods; char key[8]; } KEYS[64];
+static int NKEYS;
+static int item_key(const FoMenuItem *it, int *m) {
+    const char *k = it->key ? it->key : "";
+    *m = it->mods;
+    for (int i = 0; i < NKEYS; i++) if (KEYS[i].tag == it->tag) { k = KEYS[i].key; *m = KEYS[i].mods; }
+    return k[0] && !k[1] ? (unsigned char)k[0] | (isalpha((unsigned char)k[0]) ? 0x20 : 0) : 0;
+}
 static int shortcut(uint32_t k, int m) {
     if (!(m & FO_KEY_CMD)) return 0;
+    k = k >= 'A' && k <= 'Z' ? k | 0x20 : k == 0xff08 || k == 0xff09 || k == 0xff0d || k == 0xff1b ? k & 0xff : k;
     for (int i = 0; i < FO_APP_MENU_COUNT; i++) {
-        const FoMenuItem *it = &FO_APP_MENUS[i];
-        if (it->tag && it->key && it->key[0] && !it->key[1] && (uint32_t)(it->key[0] | 0x20) == (k | 0x20) && it->mods == m) { fo_app_menu(it->tag); return 1; }
+        int im, ik = item_key(&FO_APP_MENUS[i], &im);
+        if (FO_APP_MENUS[i].tag && ik && (uint32_t)ik == k && im == m) { fo_app_menu(FO_APP_MENUS[i].tag); return 1; }
     }
     return 0;
+}
+static void bar_open(int first, double x) {
+    static char text[64][160];
+    const char *items[64];
+    int n = 0;
+    for (int i = first; i < FO_APP_MENU_COUNT && n < 64 && !strcmp(FO_APP_MENUS[i].menu, FO_APP_MENUS[first].menu); i++, n++) {
+        const FoMenuItem *it = &FO_APP_MENUS[i];
+        int m, k = item_key(it, &m);
+        char key[16] = "";
+        if (k) snprintf(key, sizeof key, k == 8 ? "Backspace" : k == 13 ? "Enter" : k == 9 ? "Tab" : k == 27 ? "Esc" : "%c", toupper(k));
+        snprintf(text[n], sizeof text[n], "%s%s%s%s%s%s", fo_app_menu_checked(it->tag) ? "✓ " : "", it->title, k ? "    " : "", k && m & FO_KEY_CMD ? "Ctrl+" : "",
+                 k && m & FO_KEY_ALT ? "Alt+" : "", k && m & FO_KEY_SHIFT ? "Shift+" : "");
+        strncat(text[n], key, sizeof text[n] - strlen(text[n]) - 1);
+        items[n] = it->tag ? text[n] : "-";
+    }
+    int pick = fo_menu_run(items, n, x, 0, NULL);
+    if (pick >= 0) fo_app_menu(FO_APP_MENUS[first + pick].tag);
 }
 static void command(uint32_t k, int m) {
     static const struct { uint32_t k; const char *sel, *shifted; } C[] = {
@@ -334,6 +473,7 @@ static void key(const uint8_t *e) {
     uint32_t k = keysym(e[1], st & 1), u;
     if (k == 0xfe51 || k == 0xfe57) { DEAD = k == 0xfe51 ? 1 : 2; return; }
     if (!POPV && shortcut(keysym(e[1], 0), m)) return;
+    if (!POPV && BAR && k == 0xffc7) { bar_open(0, 8); return; }
     if (!(m & FO_KEY_CMD) && (u = to_unicode(k)) != 0) {
         if (DEAD) u = compose(DEAD, u);
         DEAD = 0;
@@ -349,10 +489,10 @@ static void key(const uint8_t *e) {
 }
 static void selection_request(const uint8_t *e) {
     uint32_t req_win = get32(e + 12), target = get32(e + 20), p = get32(e + 24);
-    if (target == A_TARGETS) { uint32_t t[2] = { A_TARGETS, A_UTF8 }; prop(req_win, p, 4, 32, t, 2); }
-    else if (CLIP && (target == A_UTF8 || target == 31)) prop(req_win, p, target, 8, CLIP, CLIPN);
+    if (target == A_TARGETS) { uint32_t t[2] = { A_TARGETS, CLIPT }; prop(req_win, p, 4, 32, t, 2); }
+    else if (CLIP && (target == CLIPT || (target == 31 && CLIPT == A_UTF8))) prop(req_win, p, target, 8, CLIP, CLIPN);
     else p = 0;
-    uint8_t ev[44] = { 25, 0, 11, 0 }, *n = ev + 12;
+    uint8_t ev[44] = { 25, 0 }, *n = ev + 12;
     put32(ev + 4, req_win);
     put32(ev + 8, 0);
     n[0] = 31; put32(n + 4, get32(e + 4)); put32(n + 8, req_win); put32(n + 12, get32(e + 16)); put32(n + 16, target); put32(n + 20, p);
@@ -360,8 +500,10 @@ static void selection_request(const uint8_t *e) {
 }
 static void event(const uint8_t *e) {
     int t = e[0] & 0x7f;
-    double x = (int16_t)get16(e + 24) / SCALE, y = (int16_t)get16(e + 26) / SCALE;
-    if (t == 2) key(e);
+    double x = (int16_t)get16(e + 24) / SCALE, y = (int16_t)get16(e + 26) / SCALE - BAR, mx;
+    int bar = t == 4 && e[1] == 1 && y < 0 ? bar_menu(x, &mx) : -1;
+    if (bar >= 0) bar_open(bar, mx);
+    else if (t == 2) key(e);
     else if (t == 4 && e[1] >= 4 && e[1] <= 7) fo_app_scroll(x, y, e[1] == 6 ? 40 : e[1] == 7 ? -40 : 0, e[1] == 4 ? 40 : e[1] == 5 ? -40 : 0);
     else if ((t == 4 && e[1] <= 3) || (t == 5 && e[1] == 1)) {
         static double last;
@@ -369,37 +511,48 @@ static void event(const uint8_t *e) {
         if (t == 4) { clicks = fo_now_ms() - last < 400 ? clicks + 1 : 1; last = fo_now_ms(); }
         fo_app_mouse(t == 4 ? (e[1] == 3 ? FO_MOUSE_RIGHT_DOWN : FO_MOUSE_DOWN) : FO_MOUSE_UP, x, y, clicks, mods(get16(e + 28)));
     } else if (t == 6) { if (get16(e + 28) & 0x100) fo_app_mouse(FO_MOUSE_DRAG, x, y, 1, mods(get16(e + 28))); else fo_app_mouse_moved(x, y); set_cursor(fo_app_cursor(x, y)); }
-    else if (t == 12 && !get16(e + 16)) DIRTY = 1;
+    else if (t == 12 && !get16(e + 16)) DIRTY = FULL = 1;
     else if (t == 22 && ((int)get16(e + 20) != W || (int)get16(e + 22) != H)) { W = (int)get16(e + 20); H = (int)get16(e + 22); DIRTY = 1; }
     else if (t == 33 && get32(e + 12) == A_DELETE) QUIT = fo_app_can_quit();
+    else if (t == 29) { free(CLIP); CLIP = NULL; }
     else if (t == 30) selection_request(e);
     else if (t == 34) { free(KS); KS = NULL; keymap(); }
-    if (t >= 2 && t <= 6) DIRTY = 1;
 }
-static void pop_present(FoPopupView *v) {
+static void pop_present(FoPopupView *v, int all) {
     int pw, ph;
     size_t stride;
     const uint8_t *px = v->frame(v, SCALE, &pw, &ph, &stride);
-    if (px) put_pixels(POP, px, pw, ph, stride);
+    if (px) present(&POPS, RID | (SEG + 1), POP, all, px, pw, ph, stride);
+}
+static void unqueue(int i, uint8_t *e) {
+    memcpy(e, QUEUE[i], 32);
+    memmove(QUEUE[i], QUEUE[i + 1], (size_t)(--NQ - i) * 32);
+}
+static int pop_next(uint8_t *e) {
+    for (int i = 0; i < NQ; i++) {
+        int t = QUEUE[i][0] & 0x7f;
+        if (t == 2 || (t >= 4 && t <= 6 && get32(QUEUE[i] + 12) == POP) || (t == 12 && get32(QUEUE[i] + 4) == POP)) { unqueue(i, e); return 1; }
+    }
+    return rd(e, 32);
 }
 static int h_popup(void *w, double x, double y, FoPopupView *v) {
     if (!WIN) return 0;
     pop_open(x, y, v->w, v->h);
     POPV = v;
     POPDONE = 0;
-    pop_present(v);
+    pop_present(v, 1);
     while (!POPDONE && !QUIT) {
         uint8_t e[32];
-        if (!rd(e, 32)) break;
+        if (!pop_next(e)) break;
         int t = e[0] & 0x7f;
         double ex = (int16_t)get16(e + 24) / SCALE, ey = (int16_t)get16(e + 26) / SCALE;
-        if (t == 12 && get32(e + 4) == POP) { pop_present(v); continue; }
+        if (t == 12 && get32(e + 4) == POP) { pop_present(v, 1); continue; }
         if (t == 2) key(e);
         else if ((t == 4 || t == 5) && (e[1] == 4 || e[1] == 5)) { if (t == 4) POPDONE = v->event(v, FO_POPUP_SCROLL, 0, e[1] == 4 ? -48 : 48, NULL); }
         else if ((t == 4 || t == 5) && e[1] <= 3) POPDONE = v->event(v, t == 4 ? FO_POPUP_DOWN : FO_POPUP_UP, ex, ey, NULL);
         else if (t == 6) POPDONE = v->event(v, FO_POPUP_MOVE, ex, ey, NULL);
-        else if (t > 1 && NQ < (int)FO_COUNT_OF(QUEUE)) memcpy(QUEUE[NQ++], e, 32);
-        if (!POPDONE && t >= 2 && t <= 6) pop_present(v);
+        else if (t > 1) keep(e);
+        if (!POPDONE && t >= 2 && t <= 6) pop_present(v, 0);
     }
     POPV = NULL;
     pop_close();
@@ -416,62 +569,131 @@ static char *h_open_panel(void *w) { return fo_path_dialog("Open file or folder:
 static char *h_save_panel(void *w, const char *name) { return fo_path_dialog("Save as:", name ? name : "untitled"); }
 static void h_redraw(void *w) { DIRTY = 1; }
 static void h_redraw_rect(void *w, double x, double y, double ww, double h) { DIRTY = 1; }
-static void h_set_title(void *w, const char *t) { if (WIN) prop(WIN, A_NAME, A_UTF8, 8, t, strlen(t)); }
-static void h_clipboard_set(void *w, const char *s, size_t n) {
+static void h_set_title(void *w, const char *t) { if (WIN) title(t); }
+static void own_clipboard(uint8_t *data, size_t n, uint32_t type) {
     free(CLIP);
-    CLIP = fo_malloc(n + 1);
-    memcpy(CLIP, s, n);
+    CLIP = data;
     CLIPN = n;
-    uint8_t h[16] = { 22, 0, 4, 0 };
+    CLIPT = type;
+    uint8_t h[16] = { 22, 0 };
     put32(h + 4, WIN); put32(h + 8, A_CLIP); put32(h + 12, 0);
     req(h, 16, NULL, 0);
 }
-static char *h_clipboard_get(void *w, size_t *n) {
-    uint8_t h[24] = { 24, 0, 6, 0 };
-    put32(h + 4, WIN); put32(h + 8, A_CLIP); put32(h + 12, A_UTF8); put32(h + 16, A_PROP); put32(h + 20, 0);
-    req(h, 24, NULL, 0);
-    for (int tries = 0; tries < 200 && !QUIT; tries++) {
-        struct pollfd p = { X, POLLIN, 0 };
-        if (poll(&p, 1, 10) <= 0) continue;
-        uint8_t e[32];
-        if (!rd(e, 32)) return NULL;
-        if ((e[0] & 0x7f) != 31) { if (NQ < (int)FO_COUNT_OF(QUEUE)) memcpy(QUEUE[NQ++], e, 32); continue; }
-        if (!get32(e + 20)) return NULL;
-        uint8_t g[24] = { 20, 1, 6, 0 };
-        put32(g + 4, WIN); put32(g + 8, A_PROP); put32(g + 12, 0); put32(g + 16, 0); put32(g + 20, 1 << 20);
-        req(g, 24, NULL, 0);
-        uint8_t *r = reply();
-        if (!r) return NULL;
-        *n = get32(r + 16);
-        char *s = fo_malloc(*n + 1);
-        memcpy(s, r + 32, *n);
-        s[*n] = 0;
-        free(r);
-        return s;
-    }
-    return NULL;
+static void h_clipboard_set(void *w, const char *s, size_t n) {
+    uint8_t *d = fo_malloc(n + 1);
+    memcpy(d, s, n);
+    own_clipboard(d, n, A_UTF8);
 }
-static void h_watch(void *w, const char *root) {}
-static int h_trash(void *w, const char *path) { return -1; }
-static void h_path(void *w, const char *path) {}
-static int h_resource(void *w, const char *name, char *out, size_t cap) { return 0; }
-static void h_set_key(void *w, int tag, const char *key, int mods) {}
-static void h_new_window(void *w) {}
-static int h_clipboard_image(void *w, const char *png_out) { return 0; }
+static int wait_event(int type, uint8_t *e) {
+    for (double end = fo_now_ms() + 2000; fo_now_ms() < end && !QUIT;) {
+        struct pollfd p = { X, POLLIN, 0 };
+        if (poll(&p, 1, 50) <= 0) continue;
+        if (!rd(e, 32)) return 0;
+        if ((e[0] & 0x7f) == type) return 1;
+        if (e[0] > 1) keep(e);
+    }
+    return 0;
+}
+static uint8_t *read_property(size_t *n, uint32_t *type) {
+    uint8_t g[24] = { 20, 1 };
+    put32(g + 4, WIN); put32(g + 8, A_PROP); put32(g + 20, 1 << 24);
+    req(g, 24, NULL, 0);
+    uint8_t *r = reply();
+    if (!r) return NULL;
+    *type = get32(r + 8);
+    *n = (size_t)get32(r + 16) * (r[1] / 8);
+    memmove(r, r + 32, *n);
+    r = fo_realloc(r, *n + 1);
+    r[*n] = 0;
+    return r;
+}
+static uint8_t *clipboard(uint32_t type, size_t *n) {
+    uint8_t e[32], h[24] = { 24, 0 };
+    if (CLIP) {
+        uint8_t *own = CLIPT == type ? fo_calloc(CLIPN + 1, 1) : NULL;
+        if (own) memcpy(own, CLIP, *n = CLIPN);
+        return own;
+    }
+    put32(h + 4, WIN); put32(h + 8, A_CLIP); put32(h + 12, type); put32(h + 16, A_PROP);
+    req(h, 24, NULL, 0);
+    uint32_t got;
+    if (!wait_event(31, e) || !get32(e + 20)) return NULL;
+    uint8_t *d = read_property(n, &got);
+    if (!d || got != A_INCR) return d;
+    *n = 0;
+    while (wait_event(28, e)) {
+        size_t k;
+        if (get32(e + 8) != A_PROP || e[16]) continue;
+        uint8_t *part = read_property(&k, &got);
+        if (!part || !k) { free(part); break; }
+        d = fo_realloc(d, *n + k + 1);
+        memcpy(d + *n, part, k + 1);
+        *n += k;
+        free(part);
+    }
+    return d;
+}
+static char *h_clipboard_get(void *w, size_t *n) { return (char *)clipboard(A_UTF8, n); }
+static int h_clipboard_image(void *w, const char *png_out) {
+    size_t n = 0;
+    uint8_t *d = clipboard(A_PNG, &n);
+    FILE *f = d && n > 8 ? fopen(png_out, "wb") : NULL;
+    int ok = f && fwrite(d, 1, n, f) == n;
+    if (f) ok &= fclose(f) == 0;
+    free(d);
+    return ok;
+}
+static void h_clipboard_set_image(void *w, const char *path) {
+    char tmp[1024];
+    fo_app_support_dir(tmp, sizeof tmp - 32);
+    snprintf(tmp + strlen(tmp), 32, "/clipboard-%d.png", (int)getpid());
+    FoImage im = fo_image_load(path, 0);
+    FILE *f = im && fo_image_save_png(im, tmp) ? fopen(tmp, "rb") : NULL;
+    fo_image_free(im);
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    size_t n = (size_t)ftell(f);
+    rewind(f);
+    uint8_t *d = fo_malloc(n);
+    if (fread(d, 1, n, f) == n) own_clipboard(d, n, A_PNG);
+    else free(d);
+    fclose(f);
+    unlink(tmp);
+}
+static void h_watch(void *w, const char *root) { WATCH = fo_linux_watch(root); }
+static int h_trash(void *w, const char *path) { return fo_linux_trash(path); }
+static int h_resource(void *w, const char *name, char *out, size_t cap) { return fo_linux_resource(name, out, cap); }
+static void h_set_key(void *w, int tag, const char *key, int m) {
+    int i = 0;
+    while (i < NKEYS && KEYS[i].tag != tag) i++;
+    if (i >= (int)FO_COUNT_OF(KEYS)) return;
+    NKEYS = FO_MAX(NKEYS, i + 1);
+    KEYS[i].tag = tag;
+    KEYS[i].mods = m;
+    snprintf(KEYS[i].key, sizeof KEYS[i].key, "%s", key ? key : "");
+}
+static void h_new_window(void *w) {
+    char exe[1024] = { 0 };
+    if (readlink("/proc/self/exe", exe, sizeof exe - 1) > 0) fo_linux_run(exe, NULL);
+}
 static void h_window_close(void *w) { QUIT = fo_app_can_quit(); }
 static const FoPlatform HOST = { h_redraw, h_redraw_rect, h_set_title, h_clipboard_set, h_clipboard_get, h_open_panel, h_save_panel, h_alert, h_menu,
-                                 h_watch, h_trash, h_reveal, h_resource, h_set_key, h_new_window, h_prompt, h_open_path, h_clipboard_image, h_path, h_window_close, h_popup };
+                                 h_watch, h_trash, h_reveal, h_resource, h_set_key, h_new_window, h_prompt, h_open_path, h_clipboard_image, h_clipboard_set_image, h_window_close, h_popup };
 double fo_gpu_memory(void) { return 0; }
 FoImage fo_image_decode_platform(const char *path, int max_px) { return NULL; }
 void fo_wakeup_from_thread(void) { if (WAKE[1] >= 0 && write(WAKE[1], "w", 1) < 0) return; }
 static void loop(void) {
+    double changed = 0;
     while (!QUIT) {
-        while (NQ && !QUIT) { uint8_t e[32]; memcpy(e, QUEUE[0], 32); memmove(QUEUE[0], QUEUE[1], (size_t)--NQ * 32); event(e); }
+        while (NQ && !QUIT) { uint8_t e[32]; unqueue(0, e); event(e); }
         if (DIRTY) draw();
-        struct pollfd p[2] = { { X, POLLIN, 0 }, { WAKE[0], POLLIN, 0 } };
-        if (poll(p, 2, DIRTY ? 0 : -1) <= 0) continue;
-        if (p[1].revents & POLLIN) { char b[64]; if (read(WAKE[0], b, sizeof(b)) > 0) { fo_app_wakeup(); DIRTY = 1; } }
-        if (p[0].revents & (POLLIN | POLLHUP)) { uint8_t e[32]; if (rd(e, 32)) event(e); }
+        struct pollfd p[3] = { { X, POLLIN, 0 }, { WAKE[0], POLLIN, 0 }, { WATCH, POLLIN, 0 } };
+        int wait = DIRTY || NQ ? 0 : changed ? FO_MAX(0, (int)(changed - fo_now_ms()) + 1) : -1, got = poll(p, 3, wait);
+        if (changed && fo_now_ms() >= changed) { changed = 0; fo_app_files_changed(); }
+        if (got <= 0) continue;
+        if (p[1].revents & POLLIN) { char b[64]; if (read(WAKE[0], b, sizeof(b)) > 0) fo_app_wakeup(); }
+        if (p[2].revents & POLLIN && fo_linux_watch_read() && !changed) changed = fo_now_ms() + 300;
+        if (p[0].revents & (POLLIN | POLLHUP)) { uint8_t e[32]; if (rd(e, 32) && e[0] > 1) event(e); }
     }
 }
 int main(int argc, char **argv) {
@@ -481,9 +703,11 @@ int main(int argc, char **argv) {
     if (!open_display() || !setup()) { fprintf(stderr, "%s: cannot open the X display (DISPLAY=%s)\n", APP_NAME, getenv("DISPLAY") ? getenv("DISPLAY") : ""); return 1; }
     if (getenv("GDK_SCALE")) SCALE = FO_CLAMP(atof(getenv("GDK_SCALE")), 1.0, 4.0);
     if (pipe(WAKE) == 0) fcntl(WAKE[0], F_SETFL, O_NONBLOCK);
+    extensions();
     keymap();
-    W = (int)FO_APP_SIZE[0];
-    H = (int)FO_APP_SIZE[1];
+    BAR = FO_APP_MENU_COUNT > 0 ? BAR_H : 0;
+    W = (int)(FO_APP_SIZE[0] * SCALE);
+    H = (int)((FO_APP_SIZE[1] + BAR) * SCALE);
     make_window();
     fo_app_init();
     loop();

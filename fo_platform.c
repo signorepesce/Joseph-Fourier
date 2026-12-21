@@ -21,7 +21,7 @@ int fo_menu_toggled(int i) { return i >= 0 && i < NMENU && TOGGLED[i] & 1; }
 void fo_watch_folder(const char *root) { PH->watch(PW, root); }
 int fo_move_to_trash(const char *path) { return PH->trash(PW, path); }
 void fo_reveal_in_finder(const char *path) { PH->reveal(PW, path); }
-int fo_resource(const char *name, char *out, size_t cap) { return PH->resource(PW, name, out, cap); }
+int fo_resource(const char *name, char *out, size_t cap) { return PH ? PH->resource(PW, name, out, cap) : 0; }
 void fo_set_shortcut(int tag, const char *key, int mods) { PH->set_key(PW, tag, key, mods); }
 void fo_window_new(void) { PH->new_window(PW); }
 char *fo_prompt(const char *msg, const char *def) { return PH->prompt ? PH->prompt(PW, msg, def) : NULL; }
